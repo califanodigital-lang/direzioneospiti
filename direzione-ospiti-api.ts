@@ -1,0 +1,107 @@
+export const sections=['Budget e aree','Ospiti','Scalette','Logistica','Documenti','Appunti'];
+const pick=(x,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));
+export const blank=name=>({name,budget:0,areas:[],guests:[],stages:[],activities:[],trips:[],notes:[]});
+export function project(d,g){
+ if(g.kind==='admin')return d;
+ const out=blank(d.name);
+ if(g.kind==='guest'){const person=d.guests.find(x=>x.id===g.guest);if(!person)return out;
+ out.guests=[{...pick(person,['id','name','owner','files']),days:(person.days||[]).map(day=>({day:day.day,items:day.items.map(item=>pick(item,['kind','route','from','to','time','tripId']))}))}];
+ out.activities=d.activities.filter(x=>x.guests.includes(person.id)).map(x=>({...pick(x,['id','name','stage','start','end','call','detail']),guests:[person.id]}));
+ out.stages=d.stages.filter(s=>out.activities.some(a=>a.stage===s.id)).map(s=>pick(s,['id','name']));
+ out.trips=d.trips.filter(t=>t.guests.includes(person.id)).map(x=>({...pick(x,['id','name','kind','start','end','from','to','detail','room','board','booking','hotelPhone','carrier','serviceNo']),guests:[person.id]}));return out}
+ const has=s=>!!g.sections[s],budget=has('Budget e aree'),people=has('Ospiti'),agenda=has('Scalette'),travel=has('Logistica'),docs=has('Documenti');
+ if(budget)out.budget=d.budget;
+ if(budget||people||docs)out.areas=d.areas.map(x=>budget?x:pick(x,['id','name']));
+ if(agenda||docs){out.stages=d.stages;out.activities=d.activities}else if(travel){out.activities=d.activities.map(x=>pick(x,['id','name','guests','call','start','end']))}
+ if(travel||docs)out.trips=d.trips;else if(budget)out.trips=d.trips.map(x=>pick(x,['id','cost']));
+ if(people)out.guests=d.guests;
+ else if(budget||agenda||travel||docs)out.guests=d.guests.map(x=>{const keys=['id','name'];if(budget||docs)keys.push('area','status','fee','refund');if(docs)keys.push('owner','files','terms','days');else if(travel)keys.push('days','status');const rec=pick(x,keys);if(budget&&!docs&&!travel)rec.days=(x.days||[]).map(day=>({day:day.day,items:day.items.map(n=>pick(n,['amount','mode']))}));return rec});
+ if(has('Appunti'))out.notes=d.notes;return out
+}
+const owner={budget:'Budget e aree',areas:'Budget e aree',guests:'Ospiti',stages:'Scalette',activities:'Scalette',trips:'Logistica',notes:'Appunti'};
+export function mergeChanges(current,incoming,g){
+ if(!incoming||typeof incoming!=='object')return null;
+ const visible=project(current,g),next={...current};
+ for(const [field,section] of Object.entries(owner)){if(JSON.stringify(visible[field])===JSON.stringify(incoming[field]))continue;
+ if(g.kind!=='admin'&&g.sections[section]!=='write'){
+ if(field==='guests'&&g.sections['Logistica']==='write'){const copy=structuredClone(visible.guests);
+ if(!Array.isArray(incoming.guests))return null;
+ for(const x of copy){const y=incoming.guests.find(v=>v.id===x.id);for(const [i,p] of (x.days||[]).entries())for(const [j,n] of p.items.entries()){const candidate=y?.days?.[i]?.items?.[j];if(candidate?.tripId!==n.tripId&&n.kind==='Transfer'&&typeof candidate?.tripId==='string')n.tripId=candidate.tripId}}
+ if(JSON.stringify(copy)!==JSON.stringify(incoming.guests))return null;
+ next.guests=current.guests.map(x=>{const y=copy.find(v=>v.id===x.id);return y?{...x,days:y.days||[]}:x});continue}
+ return null}
+ if(field==='budget'){if(!Number.isFinite(incoming.budget)||incoming.budget<0)return null}
+ else if(!Array.isArray(incoming[field])||incoming[field].some(x=>!x||typeof x.id!=='string')||new Set(incoming[field].map(x=>x.id)).size!==incoming[field].length)return null;
+ next[field]=incoming[field]
+ }return next
+}
+
+import postgres from "npm:postgres@3.4.7";
+import { createHash,createHmac,randomBytes,pbkdf2Sync,timingSafeEqual,createCipheriv,createDecipheriv } from "node:crypto";
+import {Buffer} from "node:buffer";
+const origin='https://direzioneospiti.c3agency.it';
+const db=postgres(Deno.env.get('SUPABASE_DB_URL'),{max:1,prepare:false,idle_timeout:15});
+const S='direzione_ospiti';
+const hash=v=>createHash('sha256').update(v).digest('hex');
+const random=()=>randomBytes(32).toString('base64url');
+function err(status,message){throw Object.assign(Error(message),{status})}
+const denied=()=>err(404,'Risorsa non disponibile');
+let appKey;function secretKey(){const x=appKey;if(!x||x.length<32)err(503,'Configurazione Authenticator in corso');return Buffer.from(hash(x),'hex')}
+function seal(s){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',secretKey(),iv);return Buffer.concat([iv,c.update(s,'utf8'),c.final(),c.getAuthTag()])}
+function unseal(raw){const b=Buffer.from(raw),c=createDecipheriv('aes-256-gcm',secretKey(),b.subarray(0,12));c.setAuthTag(b.subarray(-16));return Buffer.concat([c.update(b.subarray(12,-16)),c.final()]).toString()}
+const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function newSecret(){return Array.from(randomBytes(32),v=>alphabet[v&31]).join('')}
+function otp(secret,step){let bits=0,v=0,key=[];for(const c of secret){v=(v<<5)|alphabet.indexOf(c);bits+=5;if(bits>=8){key.push((v>>>(bits-8))&255);bits-=8}}const buf=Buffer.alloc(8);buf.writeBigUInt64BE(BigInt(step));const digest=createHmac('sha1',Buffer.from(key)).update(buf).digest(),i=digest[19]&15;return ((digest.readUInt32BE(i)&0x7fffffff)%1000000).toString().padStart(6,'0')}
+function verify(secret,code,last=-1){if(!/^\d{6}$/.test(code))return -1;let now=Math.floor(Date.now()/30000);return [now,now-1,now+1].find(i=>i>Number(last)&&timingSafeEqual(Buffer.from(otp(secret,i)),Buffer.from(String(code))))??-1}
+async function derive(pass,salt){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveBits']);return salt+':'+Buffer.from(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:Buffer.from(salt,'hex'),iterations:600000},key,256)).toString('hex')}
+const uuid=()=>crypto.randomUUID();
+async function limit(key,max){const [r]=await db`insert into direzione_ospiti.attempts values(${key},1,now()+interval '15 minutes') on conflict(key) do update set count=case when attempts.until_at<=now() then 1 else attempts.count+1 end,until_at=case when attempts.until_at<=now() then excluded.until_at else attempts.until_at end returning count`;if(r.count>max)err(429,'Troppi tentativi. Riprova più tardi.')}
+async function session(sql,email){const raw=random();await sql`insert into direzione_ospiti.sessions values(${hash(raw)},${email},now()+interval '8 hours')`;return {session:raw}}
+async function bounded(req,max){const reader=req.body?.getReader();if(!reader)return new Uint8Array();let chunks=[],size=0;for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();err(413,'File troppo grande')}chunks.push(value)}return Buffer.concat(chunks,size)}
+Deno.serve(async req=>{
+ const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'authorization,content-type,apikey','Access-Control-Allow-Methods':'GET,POST,DELETE,PUT,OPTIONS','Cache-Control':'no-store','Vary':'Origin'};
+ const reply=(v,status=200)=>Response.json(v,{status,headers});
+ try{
+ if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
+ const path=new URL(req.url).pathname.split('/api/')[1],m=req.method;
+ if(path==='health')return reply({ok:true});
+ if(req.headers.get('origin')!==origin)err(403,'Origine non autorizzata');
+ const json=async()=>{const b=await bounded(req,8000000);try{return JSON.parse(new TextDecoder().decode(b))}catch{err(400,'JSON non valido')}};
+ if(!appKey){const [k]=await db`select decrypted_secret from vault.decrypted_secrets where name='c3_direzione_ospiti_totp_v1'`;appKey=k?.decrypted_secret}
+ if(path==='login'&&m==='POST'){
+ const v=await json(),email=String(v.email||'').trim().toLowerCase(),pass=String(v.password||'');
+ if(pass.length>512||email.length>254)err(400,'Credenziali non valide');
+ await limit('login/'+hash(email),15);await limit('ip/'+hash((req.headers.get('x-forwarded-for')||'unknown').split(',')[0]),150);
+ const [a]=await db`select * from direzione_ospiti.accounts where email=${email}`;
+ const saved=a?.password_hash||('00'.repeat(16)+':'+'00'.repeat(32)),candidate=await derive(pass,saved.split(':')[0]);
+ const step=a?.totp_secret_ciphertext?verify(unseal(a.totp_secret_ciphertext),String(v.code),a.last_totp_step):-1;
+ if(!timingSafeEqual(Buffer.from(saved),Buffer.from(candidate))||step<0)err(401,'Credenziali o codice non validi');
+ return reply(await db.begin(async s=>{const rows=await s`update direzione_ospiti.accounts set last_totp_step=${step} where email=${email} and last_totp_step<${step} and password_hash=${saved} returning email`;if(!rows.length)err(401,'Codice già utilizzato');return session(s,email)}))}
+ if(path==='activate'&&m==='POST'){
+ const v=await json(),digest=hash(String(v.token)),[a]=await db`select * from direzione_ospiti.activations where digest=${digest} and expires>now()`;
+ if(!a)err(400,'Invito scaduto o già utilizzato');await limit('activate/'+digest,25);
+ if(!a.totp_secret_ciphertext.length){const encrypted=seal(newSecret());const [updated]=await db`update direzione_ospiti.activations set totp_secret_ciphertext=COALESCE(NULLIF(totp_secret_ciphertext,''::bytea),${encrypted}) where digest=${digest} returning totp_secret_ciphertext`;if(!updated)err(400,'Invito scaduto');a.totp_secret_ciphertext=updated.totp_secret_ciphertext}const secret=unseal(a.totp_secret_ciphertext);if(v.inspect===true)return reply({email:a.email,secret});
+ const pass=String(v.password||''),step=verify(secret,String(v.code));if(pass.length<12||pass.length>512||step<0)err(400,'Verifica password e codice Authenticator');
+ const encoded=await derive(pass,randomBytes(16).toString('hex'));return reply(await db.begin(async s=>{const r=await s`delete from direzione_ospiti.activations where digest=${digest} and expires>now() returning email`;if(!r.length)err(400,'Invito già utilizzato');await s`update direzione_ospiti.accounts set password_hash=${encoded},totp_secret_ciphertext=${a.totp_secret_ciphertext},last_totp_step=${step} where email=${a.email}`;return session(s,a.email)}))}
+ const bearer=req.headers.get('authorization')||'';if(!bearer.startsWith('Bearer '))err(401,'Accedi per continuare');const digest=hash(bearer.slice(7));
+ const [u]=await db`select a.email,a.admin from direzione_ospiti.accounts a join direzione_ospiti.sessions s using(email) where s.digest=${digest} and expires>now()`;if(!u)err(401,'Sessione scaduta');
+ if(path==='me'&&m==='GET')return reply({...u,tutorials:(await db`select profile from direzione_ospiti.tutorials where email=${u.email}`).map(x=>x.profile)});
+ if(path==='logout'&&m==='POST'){await db`delete from direzione_ospiti.sessions where digest=${digest}`;return reply({ok:true})}
+ if(path==='tutorial'&&m==='POST'){const {profile}=await json();if(!['guest','admin','staff'].includes(profile))err(400,'Profilo non valido');await db`insert into direzione_ospiti.tutorials values(${u.email},${profile}) on conflict do nothing`;return reply({ok:true})}
+ if(path==='fairs'&&m==='GET')return reply(u.admin?await db`select id,name from direzione_ospiti.fairs order by name`:await db`select f.id,f.name,g.kind from direzione_ospiti.fairs f join direzione_ospiti.grants g on g.fair=f.id where email=${u.email} order by f.name`);
+ if(path==='fairs'&&m==='POST'&&u.admin){const {name,budget}=await json();if(typeof name!=='string'||!name.trim()||!Number.isFinite(budget)||budget<0)err(400,'Dati fiera non validi');return reply((await db`insert into direzione_ospiti.fairs(name,data) values(${name},${db.json({...blank(name),budget})}) returning id`)[0])}
+ const match=path?.match(/^fairs\/([a-f0-9-]{36})(?:\/(members|files)(?:\/([a-f0-9-]{36}))?)?$/);if(!match)denied();
+ const [,id,sub,file]=match;const g=u.admin?{kind:'admin',sections:Object.fromEntries(sections.map(x=>[x,'write']))}:(await db`select kind,sections,guest from direzione_ospiti.grants where fair=${id} and email=${u.email}`)[0];if(!g)denied();
+ const [fair]=await db`select data,version from direzione_ospiti.fairs where id=${id}`;if(!fair)denied();const d=fair.data;
+ if(sub==='members'){if(!u.admin)denied();if(m==='GET')return reply(await db`select email,kind,sections,guest,(password_hash is not null) as active from direzione_ospiti.grants join direzione_ospiti.accounts using(email) where fair=${id}`);
+ const v=await json(),email=String(v.email||'').trim().toLowerCase();if(email.length>254||!/^\S+@\S+\.\S+$/.test(email)||email===u.email)err(400,'Indirizzo non valido');
+ if(m==='DELETE'){await db`delete from direzione_ospiti.grants where fair=${id} and email=${email}`;return reply({ok:true})}
+ if(m==='POST'){const perms={};if(v.kind==='staff')for(const s of sections){if(['read','write'].includes(v.sections?.[s]))perms[s]=s==='Documenti'?'read':v.sections[s]}
+ if(!['staff','guest'].includes(v.kind)||(v.kind==='staff'?!Object.keys(perms).length:!d.guests.some(x=>x.id===v.guest)))err(400,'Assegnazione non valida');
+ return reply(await db.begin(async s=>{await s`insert into direzione_ospiti.accounts(email) values(${email}) on conflict do nothing`;await s`insert into direzione_ospiti.grants values(${id},${email},${v.kind},${s.json(perms)},${v.kind==='guest'?v.guest:null}) on conflict(fair,email) do update set kind=excluded.kind,sections=excluded.sections,guest=excluded.guest`;const [a]=await s`select password_hash from direzione_ospiti.accounts where email=${email} for update`;if(a.password_hash)return {link:null};const raw=random();await s`insert into direzione_ospiti.activations values(${hash(raw)},${email},${seal(newSecret())},now()+interval '24 hours') on conflict(email) do update set digest=excluded.digest,totp_secret_ciphertext=excluded.totp_secret_ciphertext,expires=excluded.expires`;return {link:origin+'/#attiva='+raw}}))}denied()}
+ if(sub==='files'){if(m==='GET'&&file){if(!u.admin&&!project(d,g).guests.some(x=>x.files?.some(f=>f.id===file)))denied();const [f]=await db`select bytes from direzione_ospiti.files where fair=${id} and id=${file}`;if(!f)denied();return new Response(f.bytes,{headers:{...headers,'Content-Type':'application/pdf','Content-Disposition':'attachment'}})}
+ if(m==='POST'&&!file&&(u.admin||g.sections.Ospiti==='write')){const b=await bounded(req,15e6);if(Buffer.from(b.subarray(0,5)).toString()!=='%PDF-')err(400,'Serve un PDF');return reply((await db`insert into direzione_ospiti.files(fair,bytes) values(${id},${b}) returning id`)[0])}denied()}
+ if(m==='GET')return reply({role:g.kind,sections:g.sections,data:project(d,g),version:Number(fair.version)});
+ if(m==='PUT'&&g.kind!=='guest'){const v=await json();if(v.version!==Number(fair.version))err(409,'Riapri la fiera prima di salvare');const next=mergeChanges(d,v.data,g);if(!next)err(403,'Modifica non consentita');const r=await db`update direzione_ospiti.fairs set data=${db.json(next)},version=version+1 where id=${id} and version=${v.version} and (${u.admin} or exists(select 1 from direzione_ospiti.grants where fair=${id} and email=${u.email} and kind=${g.kind} and sections=${db.json(g.sections)})) returning version`;if(!r.length)err(409,'Riapri la fiera');return reply({version:Number(r[0].version)})}denied()
+ }catch(e){return reply({error:e.status?e.message:'Errore del servizio'},e.status||500)}
+});

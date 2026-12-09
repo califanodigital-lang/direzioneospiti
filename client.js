@@ -475,7 +475,8 @@ const money=n=>new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'}).
 const date=v=>v?v.split('T')[0].split('-').reverse().join('/')+' '+(v.split('T')[1]||''):'Da programmare';
 let fair='',d,version,role,tab='Quadro operativo',members=[];
 const edit=()=>role==='admin'||role==='staff'&&permissions[tab]==='write', apiPath=()=>'/api/fairs/'+fair;
-async function api(path,method='GET',body){const res=await fetch(path,{method,headers:body&&!(body instanceof File)?{'Content-Type':'application/json'}:{},body:body instanceof File?body:body?JSON.stringify(body):undefined});let j;try{j=await res.json()}catch{throw Error('Servizio temporaneamente non disponibile')}if(!res.ok)throw Error(j.error||'Errore durante il salvataggio');return j}
+async function portalFetch(path,options={}){const headers=new Headers(options.headers);const token=sessionStorage.getItem('c3.session');if(token)headers.set('Authorization','Bearer '+token);return fetch('https://nmgqdqowtblfrdjmmziu.supabase.co/functions/v1/direzione-ospiti'+path,{...options,headers});}
+async function api(path,method='GET',body){const res=await portalFetch(path,{method,headers:body&&!(body instanceof File)?{'Content-Type':'application/json'}:{},body:body instanceof File?body:body?JSON.stringify(body):undefined});let j;try{j=await res.json()}catch{throw Error('Servizio temporaneamente non disponibile')}if(!res.ok)throw Error(j.error||'Errore durante il salvataggio');if(j.session){sessionStorage.setItem('c3.session',j.session);delete j.session}if(path==='/api/logout')sessionStorage.removeItem('c3.session');return j}
 async function loadFair(id){fair=id;({data:d,version,role,sections:permissions}=await api(apiPath()));tab='Quadro operativo';render();offerGuide(role)}
 async function save(next){const r=await api(apiPath(),'PUT',{data:next,version});version=r.version;d=next;render()}
 const options=(a)=>a.map(x=>typeof x==='string'?[x,x]:[x.id,x.name]);
@@ -553,7 +554,7 @@ if(act==='budget')return openForm('Budget fiera',[f('budget','Budget assegnato (
 if(act==='invite')return inviteMember();
 if(act==='revoke'&&confirm('Revocare questo accesso?')){await api(apiPath()+'/members','DELETE',{email:key});return action('tab','Accessi')}
 if(['quote','refund','kit'].includes(act)){const g=d.guests.find(x=>x.id===key),title=act==='kit'?g.name:d.name,subtitle=act==='kit'?'Itinerario personale · '+d.name:act==='refund'?'Preventivo rimborsi spese':'Ospiti, attività e preventivo';
-const blob=await makePdf(title,subtitle,docs(act,g));if(act==='kit'&&g.files?.length){let files=[{name:'Itinerario.pdf',blob}];for(const [i,x] of g.files.entries()){const res=await fetch(apiPath()+'/files/'+x.id);if(!res.ok)throw Error('Allegato non disponibile: '+x.name);files.push({name:(i+1)+'-'+x.name.replace(/[\\/]/g,'-'),blob:await res.blob()})}return download(await zip(files),title+' - kit.zip')}return download(blob,title+' - '+subtitle+'.pdf')}}
+const blob=await makePdf(title,subtitle,docs(act,g));if(act==='kit'&&g.files?.length){let files=[{name:'Itinerario.pdf',blob}];for(const [i,x] of g.files.entries()){const res=await portalFetch(apiPath()+'/files/'+x.id);if(!res.ok)throw Error('Allegato non disponibile: '+x.name);files.push({name:(i+1)+'-'+x.name.replace(/[\\/]/g,'-'),blob:await res.blob()})}return download(await zip(files),title+' - kit.zip')}return download(blob,title+' - '+subtitle+'.pdf')}}
 root.onclick=async e=>{const b=e.target.closest('[data-act]');if(!b)return;b.disabled=true;try{await action(b.dataset.act,b.dataset.key)}catch(err){alert(err.message)}finally{b.disabled=false}};
 $('#switcher').onclick=()=>fairs().catch(e=>alert(e.message));startAccess().catch(e=>root.textContent=e.message);
 
