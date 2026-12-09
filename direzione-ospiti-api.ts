@@ -59,7 +59,7 @@ async function limit(key,max){const [r]=await db`insert into direzione_ospiti.at
 async function session(sql,email){const raw=random();await sql`insert into direzione_ospiti.sessions values(${hash(raw)},${email},now()+interval '8 hours')`;return {session:raw}}
 async function bounded(req,max){const reader=req.body?.getReader();if(!reader)return new Uint8Array();let chunks=[],size=0;for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();err(413,'File troppo grande')}chunks.push(value)}return Buffer.concat(chunks,size)}
 Deno.serve(async req=>{
- const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'authorization,content-type,apikey','Access-Control-Allow-Methods':'GET,POST,DELETE,PUT,OPTIONS','Cache-Control':'no-store','Vary':'Origin'};
+ const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'authorization,content-type,apikey,x-c3-session','Access-Control-Allow-Methods':'GET,POST,DELETE,PUT,OPTIONS','Cache-Control':'no-store','Vary':'Origin'};
  const reply=(v,status=200)=>Response.json(v,{status,headers});
  try{
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
@@ -83,7 +83,7 @@ Deno.serve(async req=>{
  if(!a.totp_secret_ciphertext.length){const encrypted=seal(newSecret());const [updated]=await db`update direzione_ospiti.activations set totp_secret_ciphertext=COALESCE(NULLIF(totp_secret_ciphertext,''::bytea),${encrypted}) where digest=${digest} returning totp_secret_ciphertext`;if(!updated)err(400,'Invito scaduto');a.totp_secret_ciphertext=updated.totp_secret_ciphertext}const secret=unseal(a.totp_secret_ciphertext);if(v.inspect===true)return reply({email:a.email,secret});
  const pass=String(v.password||''),step=verify(secret,String(v.code));if(pass.length<12||pass.length>512||step<0)err(400,'Verifica password e codice Authenticator');
  const encoded=await derive(pass,randomBytes(16).toString('hex'));return reply(await db.begin(async s=>{const r=await s`delete from direzione_ospiti.activations where digest=${digest} and expires>now() returning email`;if(!r.length)err(400,'Invito già utilizzato');await s`update direzione_ospiti.accounts set password_hash=${encoded},totp_secret_ciphertext=${a.totp_secret_ciphertext},last_totp_step=${step} where email=${a.email}`;return session(s,a.email)}))}
- const bearer=req.headers.get('authorization')||'';if(!bearer.startsWith('Bearer '))err(401,'Accedi per continuare');const digest=hash(bearer.slice(7));
+ const bearer=req.headers.get('x-c3-session')||req.headers.get('authorization')||'';if(!bearer.startsWith('Bearer '))err(401,'Accedi per continuare');const digest=hash(bearer.slice(7));
  const [u]=await db`select a.email,a.admin from direzione_ospiti.accounts a join direzione_ospiti.sessions s using(email) where s.digest=${digest} and expires>now()`;if(!u)err(401,'Sessione scaduta');
  if(path==='me'&&m==='GET')return reply({...u,tutorials:(await db`select profile from direzione_ospiti.tutorials where email=${u.email}`).map(x=>x.profile)});
  if(path==='logout'&&m==='POST'){await db`delete from direzione_ospiti.sessions where digest=${digest}`;return reply({ok:true})}
