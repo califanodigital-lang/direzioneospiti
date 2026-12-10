@@ -38,9 +38,9 @@ export function project(d,g){
  if(budget)out.budget=d.budget;
  if(budget||people||docs)out.areas=d.areas.map(x=>budget?x:pick(x,['id','name']));
  if(agenda||docs){out.stages=d.stages;out.activities=d.activities}else if(travel){out.activities=d.activities.map(x=>pick(x,['id','name','guests','call','start','end']))}
- if(travel||docs)out.trips=d.trips;else if(budget)out.trips=d.trips.map(x=>pick(x,['id','cost']));
+ if(travel||docs)out.trips=d.trips;else if(budget)out.trips=d.trips.map(x=>pick(x,['id','cost','guests']));
  if(people)out.guests=d.guests;
- else if(budget||agenda||travel||docs)out.guests=d.guests.map(x=>{const keys=['id','name'];if(budget||docs)keys.push('area','status','fee','refund');if(docs)keys.push('owner','files','terms','days');else if(travel)keys.push('days','status');const rec=pick(x,keys);if(budget&&!docs&&!travel)rec.days=(x.days||[]).map(day=>({day:day.day,items:day.items.map(n=>pick(n,['amount','mode']))}));return rec});
+ else if(budget||agenda||travel||docs)out.guests=d.guests.map(x=>{const keys=['id','name'];if(budget||docs)keys.push('area','status','fee','refund');if(budget)keys.push('ask','plusOf');if(docs)keys.push('owner','files','terms','days');else if(travel)keys.push('days','status');const rec=pick(x,keys);if(budget&&!docs&&!travel)rec.days=(x.days||[]).map(day=>({day:day.day,items:day.items.map(n=>pick(n,['amount','mode']))}));return rec});
  if(has('Appunti'))out.notes=d.notes;return out
 }
 const owner={firstDay:'Budget e aree',lastDay:'Budget e aree',budget:'Budget e aree',areas:'Budget e aree',guests:'Ospiti',stages:'Scalette',activities:'Scalette',trips:'Logistica',notes:'Appunti'};
