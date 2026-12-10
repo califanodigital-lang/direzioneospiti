@@ -317,32 +317,65 @@ const dailyPlans=g=>[...(g.days||[])].sort((a,b)=>a.day.localeCompare(b.day));
 const dailyAmount=p=>Math.round(p.items.reduce((sum,n)=>sum+(n.mode===paymentModes[0]?Math.round(100*n.amount):0),0))/100;
 const totalRefund=g=>Math.round(100*((Number(g.refund)||0)+dailyPlans(g).reduce((s,p)=>s+dailyAmount(p),0)))/100;
 function nextNight(day){const t=new Date(day+'T12:00:00Z');t.setUTCDate(t.getUTCDate()+1);return t.toISOString().slice(0,10)}
-function describeNeed(day,n){const booked=n.tripId&&d.trips.find(t=>t.id===n.tripId&&t.kind==='Transfer'&&t.start?.slice(0,10)===day);return [n.kind,n.kind==='Pernottamento'?'notte '+date(day).trim()+' / '+date(nextNight(day)).trim():'',n.route,n.from,n.to,booked?'Navetta assegnata · '+date(booked.start):n.time,n.note,n.mode,n.mode===paymentModes[0]?money(n.amount):''].filter(Boolean).join(' · ')}
+function describeNeed(day,n){const booked=n.tripId&&d.trips.find(t=>t.id===n.tripId&&t.kind==='Transfer'&&t.start?.slice(0,10)===day);return [n.kind,n.rooms==='Camere singole'?(n.people?.length||1)+' camere singole':n.rooms,n.vehicle,n.people?.length?(n.kind==='Trasporto'?n.people.length+' posti · ':'')+n.people.map(id=>d.guests.find(x=>x.id===id)?.name).filter(Boolean).join(', '):'',n.kind==='Pernottamento'?'notte '+date(day).trim()+' / '+date(nextNight(day)).trim():'',n.route,n.from,n.to,booked?'Navetta assegnata · '+date(booked.start):n.time,n.note,n.mode,n.mode===paymentModes[0]?money(n.amount):''].filter(Boolean).join(' · ')}
 function needSections(g,onlyRefund=false){if(role==='guest')return dailyPlans(g).map(p=>({title:date(p.day).trim(),rows:p.items.map(n=>({title:n.kind,detail:describeNeed(p.day,n)}))}));return dailyPlans(g).map(p=>({title:date(p.day).trim(),rows:[...p.items.filter(n=>!onlyRefund||n.mode===paymentModes[0]).map(n=>({title:n.kind,detail:describeNeed(p.day,n)})),{title:'Totale rimborsi della giornata',detail:money(dailyAmount(p))}]}))}
 function refundDocument(gs){const rows=[];for(const g of gs){for(const p of dailyPlans(g)){const details=p.items.filter(n=>n.mode===paymentModes[0]).map(n=>describeNeed(p.day,n));if(details.length)rows.push({title:g.name+' · '+date(p.day).trim(),detail:details.join(' / ')+' | Totale giorno '+money(dailyAmount(p))})}
 if(g.refund)rows.push({title:g.name+' · Importo precedente da ripartire',detail:money(g.refund)});if(totalRefund(g))rows.push({title:'Totale '+g.name,detail:money(totalRefund(g))})}
 rows.push({title:'Totale preventivo rimborsi',detail:money(gs.reduce((s,g)=>s+totalRefund(g),0))});return [{title:'Rimborsi per ospite e giornata',rows}]}
 function optionsHTML(values,selected){return values.map(value=>'<option '+(value===selected?'selected':'')+'>'+H(value)+'</option>').join('')}
-function dayOverview(g){tab='giorni';root.innerHTML='<div class="eyebrow">Ospiti / Presenze</div><h1>'+H(g.name)+'</h1>'+button('Torna agli ospiti','tab','Ospiti')+block('Giorni di presenza',dailyPlans(g).map(p=>row(date(p.day).trim()+' · '+money(dailyAmount(p)),p.items.map(n=>describeNeed(p.day,n)).join('\n')||'Presenza senza esigenze.',button('Modifica giornata','day',g.id+'|'+p.day))).join('')||no('Inserisci la prima giornata di presenza.'),button('+ Giornata','day',g.id+'|','primary'))+block('Rimborsi preventivati',row('Totale ospite',money(totalRefund(g)))+(g.refund?row('Importo precedente da ripartire',money(g.refund)+' · Aggiorna il residuo quando assegni le spese alle giornate.',button('Modifica residuo','legacy',g.id)):''))}
+function family(g){return [g,...d.guests.filter(x=>x.plusOf===g.id)]}
+function dayOverview(person){
+ const g=d.guests.find(x=>x.id===(person.plusOf||person.id))||person;
+ const group=family(g);
+ tab='giorni';rememberPage({fair,guest:g.id,tab:'Ospiti'});root.innerHTML='<div class="eyebrow">Ospiti / Scheda ospite</div><h1>'+H(g.name)+'</h1>'+button('Torna agli ospiti','tab','Ospiti')+
+ block('Ospite e accompagnatori',group.map(x=>row(x.name,(x.plusOf?'Accompagnatore':'Ospite')+' · Accredito: '+(x.passState||'Da verificare'),button('Modifica dati','edit','guests:'+x.id))).join(''),button('Aggiungi +1','plus',g.id))+
+ row('Condizioni di rimborso del gruppo',g.terms||'Da definire',button('Modifica condizioni','edit','guests:'+g.id))+
+ row('Rimborsi previsti per il gruppo',money(group.reduce((sum,x)=>sum+totalRefund(x),0)))+
+ block('Giorni di presenza',dailyPlans(g).map(p=>row(date(p.day).trim()+' · '+money(dailyAmount(p)),p.items.map(n=>describeNeed(p.day,n)).join('\n')||'Presenza senza esigenze.',button('Modifica giornata','day',g.id+'|'+p.day))).join('')||no('Inserisci la prima giornata di presenza.'),button('+ Giornata','day',g.id+'|','primary'))+block('Rimborsi preventivati',row('Totale ospite',money(totalRefund(g)))+(g.refund?row('Importo precedente da ripartire',money(g.refund)+' · Aggiorna il residuo quando assegni le spese alle giornate.',button('Modifica residuo','legacy',g.id)):'')) ;
+ for(const x of group.slice(1)){if(totalRefund(x)||(x.days||[]).some(p=>p.items.length))root.insertAdjacentHTML('beforeend',block('Voci personali già inserite · '+x.name,needSections(x).map(p=>row(p.title,p.rows.map(r=>r.detail).join(' · '))).join('')+dailyPlans(x).filter(p=>p.items.length).map(p=>button('Modifica '+date(p.day),'day',x.id+'|'+p.day)).join('')))}
+}
 function dayEditor(g,existing){const old=dailyPlans(g).find(p=>p.day===existing);
 form.innerHTML='<h2>'+H(g.name)+' · Giornata</h2><label>Data di presenza<input name="day" type="date" required></label><div class="actions" id="kinds"></div><div id="needlist"></div>'+(g.refund?'<label>Importo precedente ancora da ripartire (€)<input name="residual" type="number" step=".01" min="0" required value="'+H(g.refund)+'"></label>':'')+'<strong id="subtotal"></strong><p id="msg" role="alert"></p><div class="actions"><button type="submit" class="primary">Salva giornata</button><button type="button" id="cancel">Annulla</button></div>';
 const day=form.elements.day,last=dailyPlans(g).at(-1);day.value=old?.day||(last?nextNight(last.day):'');
 if(fairWindow(d)&&!old){[day.min,day.max]=fairWindow(d);if(!day.value||day.value<day.min||day.value>day.max)day.value=d.firstDay}const container=$('#needlist');
 function total(){let cents=0;for(const el of container.children){const cash=el.querySelector('[name=mode]').value===paymentModes[0],amount=el.querySelector('[name=amount]');const recognized=el.querySelector('[name=recognized]');recognized.disabled=!cash;recognized.parentElement.hidden=!cash;amount.disabled=!cash;amount.parentElement.hidden=!cash;if(cash)cents+=Math.round(100*Number(amount.value))}$('#subtotal').textContent='Rimborso giornata · '+money(cents/100)}
-function add(n){const el=document.createElement('fieldset');el.previousNeed=n;el.dataset.kind=n.kind;el.style.cssText='border:1px solid #cad5e4;border-radius:8px;margin:12px 0;padding:14px;display:grid;gap:8px';
+const group=family(g);
+const isMeal=kind=>['Colazione','Pranzo','Cena'].includes(kind);
+function add(n,isNew=false){const el=document.createElement('fieldset');el.previousNeed=n;el.dataset.kind=n.kind;el.style.cssText='border:1px solid #cad5e4;border-radius:8px;margin:12px 0;padding:14px;display:grid;gap:8px';
 const inp=(name,label,value='',type='text')=>'<label>'+H(label)+'<input name="'+name+'" type="'+type+'" '+(type==='number'?'min="0" step=".01" required':'')+' value="'+H(value)+'"></label>';
-el.innerHTML='<legend><b>'+H(n.kind)+'</b></legend>'+(n.kind==='Pernottamento'?'<small>Una notte a partire dalla data selezionata.</small>':'')+(n.kind==='Transfer'?'<label>Tratta<select name="route">'+optionsHTML(transferRoutes,n.route)+'</select></label>':'')+(['Trasporto','Transfer'].includes(n.kind)?inp('from','Punto di partenza',n.from)+inp('to','Punto di arrivo',n.to):'')+inp('time','Orario, se noto',n.time,'time')+inp('note',n.kind==='Trasporto'?'Mezzo, tratta o esigenze':n.kind==='Pernottamento'?'Hotel e necessità camera':'Esigenze o indicazioni',n.note)+'<label>Copertura<select name="mode">'+optionsHTML(paymentModes,n.mode)+'</select></label>'+inp('amount','Rimborso previsto (€)',n.amount||0,'number')+inp('recognized','Rimborso riconosciuto per questa voce (€)',n.recognized||0,'number')+'<button type="button">Rimuovi voce</button>';
+const grouped=group.length>1;
+const selected=n.people||((isNew||isMeal(n.kind))?group.map(x=>x.id):[g.id]);
+const choices=grouped&&(n.kind==='Trasporto'||n.kind==='Pernottamento')?'<div>'+group.map(x=>'<label><input type="checkbox" name="traveller" value="'+H(x.id)+'" '+(selected.includes(x.id)?'checked':'')+'>'+H(x.name)+'</label>').join('')+'</div>':'';
+const rooms=['Da definire','Camere singole','Camera doppia','Camera matrimoniale','Camera tripla','Camera quadrupla'];
+const config=grouped&&n.kind==='Pernottamento'?'<label>Sistemazione<select name="rooms">'+optionsHTML(rooms,n.rooms||rooms[0])+'</select></label><small>Per le singole è prevista una camera per ciascuna persona selezionata.</small>':grouped&&n.kind==='Trasporto'?'<label>Mezzo<select name="vehicle">'+optionsHTML(['Da definire','Treno','Aereo','Auto','Bus'],n.vehicle||'Da definire')+'</select></label><small>Un posto per ogni persona selezionata. Per partenze diverse aggiungi una seconda voce Trasporto.</small>':'';
+el.innerHTML='<legend><b>'+H(n.kind)+'</b></legend>'+choices+config+(grouped&&isMeal(n.kind)?'<strong>Pasto insieme · un unico importo per il gruppo presente</strong>':'')+(n.kind==='Pernottamento'?'<small>Una notte a partire dalla data selezionata.</small>':'')+(n.kind==='Transfer'?'<label>Tratta<select name="route">'+optionsHTML(transferRoutes,n.route)+'</select></label>':'')+(['Trasporto','Transfer'].includes(n.kind)?inp('from','Punto di partenza',n.from)+inp('to','Punto di arrivo',n.to):'')+inp('time','Orario, se noto',n.time,'time')+inp('note',n.kind==='Trasporto'?'Mezzo, tratta o esigenze':n.kind==='Pernottamento'?'Hotel e necessità camera':'Esigenze o indicazioni',n.note)+'<label>Copertura<select name="mode">'+optionsHTML(paymentModes,n.mode)+'</select></label>'+inp('amount',grouped?'Rimborso totale della voce (€)':'Rimborso previsto (€)',n.amount||0,'number')+inp('recognized','Rimborso riconosciuto per questa voce (€)',n.recognized||0,'number')+'<button type="button">Rimuovi voce</button>';
 el.querySelector('button').onclick=()=>{el.remove();total()};container.append(el);total()}
-for(const kind of needKinds){const b=document.createElement('button');b.type='button';b.textContent='+ '+kind;b.onclick=()=>add({kind});$('#kinds').append(b)}
+for(const kind of needKinds){const b=document.createElement('button');b.type='button';b.textContent='+ '+kind;b.onclick=()=>{if(g.plusOf&&isMeal(kind))return alert('Inserisci il pasto nella giornata dell’ospite principale.');add({kind},true)};$('#kinds').append(b)}
 for(const n of old?.items||[])add(n);container.oninput=total;total();$('#cancel').onclick=()=>modal.close();
 form.onsubmit=async ev=>{ev.preventDefault();const submit=form.querySelector('[type=submit]');submit.disabled=true;
 try{const selected=day.value;if(selected!==existing&&dailyPlans(g).some(p=>p.day===selected))throw Error('Questa giornata esiste già. Aprila per aggiungere altre esigenze.');
-const items=[...container.children].map(el=>{const val=k=>el.querySelector('[name='+k+']')?.value.trim()||'';const prev=el.previousNeed;const retain=prev?.tripId&&existing===selected&&['from','to','time','route'].every(k=>(prev[k]||'')===val(k));return {...(retain?{tripId:prev.tripId}:{}),kind:el.dataset.kind,mode:val('mode'),amount:val('mode')===paymentModes[0]?Number(val('amount')):0,recognized:val('mode')===paymentModes[0]?Number(val('recognized')):0,route:val('route'),from:val('from'),to:val('to'),time:val('time'),note:val('note')}});
+const items=[...container.children].map(el=>{const val=k=>el.querySelector('[name='+k+']')?.value.trim()||'';const prev=el.previousNeed;const kind=el.dataset.kind;const extra={};if(group.length>1&&isMeal(kind)){extra.people=group.filter(x=>!x.presence?.length||x.presence.includes(selected)).map(x=>x.id);if(!extra.people.length)throw Error('Nessuna presenza prevista per il pasto in questa data.')}else if(el.querySelector('[name=traveller]')){extra.people=Array.from(el.querySelectorAll('[name=traveller]:checked'),x=>x.value);if(!extra.people.length)throw Error('Seleziona almeno una persona per '+kind);if(kind==='Trasporto')extra.vehicle=val('vehicle');else{extra.rooms=val('rooms');const capacity={'Camera doppia':2,'Camera matrimoniale':2,'Camera tripla':3,'Camera quadrupla':4}[extra.rooms];if(capacity&&extra.people.length>capacity)throw Error('La camera scelta ha meno posti delle persone selezionate.')}}const retain=prev?.tripId&&existing===selected&&['from','to','time','route'].every(k=>(prev[k]||'')===val(k));return {...extra,...(retain?{tripId:prev.tripId}:{}),kind:el.dataset.kind,mode:val('mode'),amount:val('mode')===paymentModes[0]?Number(val('amount')):0,recognized:val('mode')===paymentModes[0]?Number(val('recognized')):0,route:val('route'),from:val('from'),to:val('to'),time:val('time'),note:val('note')}});
 const next=structuredClone(d),guest=next.guests.find(x=>x.id===g.id);guest.days=[...dailyPlans(guest).filter(p=>p.day!==existing),{day:selected,items}];if(form.elements.residual)guest.refund=Number(form.elements.residual.value);await save(next);modal.close();dayOverview(guest)
 }catch(e){$('#msg').textContent=e.message}finally{submit.disabled=false}};modal.showModal()}
 
 ;
 let account, permissions = {};
+function rememberPage(page){sessionStorage.setItem('c3.page',JSON.stringify({account:account.email,...page}))}
+async function restorePage(){
+ let page;try{page=JSON.parse(sessionStorage.getItem('c3.page'))}catch{}
+ if(page?.account===account.email){
+  try{
+   if(page.admins&&account.admin&&account.email==='direzione@c3agency.it')return await action('admin-list');
+   if(page.fair){
+    await loadFair(page.fair);
+    if(page.guest&&(role==='admin'||permissions.Ospiti==='write')){const g=d.guests.find(x=>x.id===page.guest);if(g)return dayOverview(g)}
+    if(tabs.includes(page.tab)&&(role==='admin'||permissions[page.tab]))await action('tab',page.tab);
+    return;
+   }
+  }catch{}
+ }
+ return fairs();
+}
 async function startAccess() {
   const activation = new URLSearchParams(location.hash.slice(1)).get('attiva');
   if (activation) history.replaceState(null, '', location.pathname);
@@ -350,7 +383,7 @@ async function startAccess() {
     account = await api('/api/me');
     document.querySelector('#switcher').hidden = false;
     document.querySelector('#logout').hidden = false;
-    await fairs();
+    await restorePage();
   }
   async function showLogin() {
     document.querySelector('#switcher').hidden = true;
@@ -367,7 +400,7 @@ async function startAccess() {
     interval=setInterval(tick,500);tick();
     form.onsubmit=async ev=>{ev.preventDefault();const btn=form.querySelector('button');btn.disabled=true;try{await api('/api/enroll','POST',{challenge:r.challenge,code:form.elements.code.value});clearInterval(interval);await signedIn()}catch(e){form.querySelector('[role=alert]').textContent=e.message}finally{btn.disabled=false}};
   }
-  document.querySelector('#logout').onclick = async () => {await api('/api/logout','POST');location.reload()};
+  document.querySelector('#logout').onclick = async () => {await api('/api/logout','POST');sessionStorage.removeItem('c3.page');location.reload()};
   if (activation) return showLogin();
   try { await signedIn(); } catch { await showLogin(); }
 }
@@ -541,23 +574,23 @@ else if(x.type==='textarea')el='<textarea'+attrs+'>'+H(v)+'</textarea>';
 else el='<input'+attrs+' type="'+x.type+'" '+(x.type==='number'?'min="0" step="0.01"':x.type==='file'?'accept="application/pdf"':'')+' value="'+H(v)+'">';
 return '<label>'+H(x.label)+el+'</label>'}).join('')+'<div id="msg" role="alert"></div><div class="actions"><button type="submit" class="primary">Salva</button><button type="button" id="cancel">Annulla</button></div>';
 activatePickers();$('#cancel').onclick=()=>modal.close();form.onsubmit=async ev=>{ev.preventDefault();const btn=form.querySelector('[type=submit]');btn.disabled=true;const values={};for(const x of fs){const el=form.elements[x.key];values[x.key]=x.type==='multi'?new FormData(form).getAll(x.key):x.type==='file'?el.files[0]:x.type==='number'?Number(el.value):el.value.trim()}try{await submit(values);modal.close()}catch(e){$('#msg').textContent=e.message}finally{btn.disabled=false}};modal.showModal()}
-function editRow(k,id,defaults={}){const old=d[k].find(r=>r.id===id)||defaults;if(k==='guests'&&!id&&!fairWindow(d))throw Error('Prima di inserire un ospite, imposta le date in Budget e aree → Modifica.');openForm(k==='trips'?(old.kind==='Hotel'?'Prenotazione hotel':old.kind==='Pasto'?'Pasto':'Spostamento'):labels[k],k==='trips'?logisticsFields(old.kind):k==='guests'?[...fields(k).filter(x=>!old.plusOf||!['fee','ask'].includes(x.key)),...(old.actual?[f('actual','Rimborso riconosciuto precedente (€)','number')]:[]),f('passState','Accredito','select',{options:options(['Da richiedere','Richiesto','Confermato','Consegnato'])})]:fields(k),old,async v=>{if(v.start&&v.end&&v.end<=v.start)throw Error('La fine deve seguire l’inizio.');if(k==='activities'&&(!!v.start!==!!v.end||v.call&&v.start&&v.call>v.start))throw Error('Verifica inizio, fine e convocazione.');
+function editRow(k,id,defaults={}){const old=d[k].find(r=>r.id===id)||defaults;if(k==='guests'&&!id&&!fairWindow(d))throw Error('Prima di inserire un ospite, imposta le date in Budget e aree → Modifica.');openForm(k==='trips'?(old.kind==='Hotel'?'Prenotazione hotel':old.kind==='Pasto'?'Pasto':'Spostamento'):labels[k],k==='trips'?logisticsFields(old.kind):k==='guests'?[...fields(k).filter(x=>!old.plusOf||!['fee','ask','terms'].includes(x.key)),...(old.actual?[f('actual','Rimborso riconosciuto precedente (€)','number')]:[]),f('passState','Accredito','select',{options:options(['Da richiedere','Richiesto','Confermato','Consegnato'])})]:fields(k),old,async v=>{if(v.start&&v.end&&v.end<=v.start)throw Error('La fine deve seguire l’inizio.');if(k==='activities'&&(!!v.start!==!!v.end||v.call&&v.start&&v.call>v.start))throw Error('Verifica inizio, fine e convocazione.');
 if(k==='trips'&&v.capacity&&v.capacity<v.guests.length&&v.kind==='Transfer')throw Error('I passeggeri superano i posti del mezzo.');
 const next=structuredClone(d),rec={...old,...v,id:old.id||crypto.randomUUID()};delete rec.upload;
 if(k==='guests'&&fairWindow(d)){
  const presence=Array.from(form.querySelectorAll('[name=attendance]:checked'),x=>x.value);
  if(!presence.length&&(!id||old.presence?.length))throw Error('Seleziona almeno un giorno di presenza.');
  if(presence.length&&(!id||old.presence||JSON.stringify(presence)!==JSON.stringify(dailyPlans(old).map(p=>p.day).filter(x=>x>=d.firstDay&&x<=d.lastDay))))rec.presence=presence;
- if(!id){const day=form.elements.expenseDay.value;const items=needKinds.flatMap((kind,i)=>{const amount=Number(form.elements['estimate'+i].value);return amount>0?[{kind,amount,mode:paymentModes[0]}]:[]});
+ if(!id&&!old.plusOf){const day=form.elements.expenseDay.value;const items=needKinds.flatMap((kind,i)=>{const amount=Number(form.elements['estimate'+i].value);return amount>0?[{kind,amount,mode:paymentModes[0]}]:[]});
  if(items.length&&!day)throw Error('Indica la data dei rimborsi preventivati.');
  rec.days=[...new Set([...presence,...(items.length?[day]:[])])].sort().map(x=>({day:x,items:x===day?items:[]}));
  }}
 if(v.upload){const file=await api(apiPath()+'/files','POST',v.upload);rec.files=[...(old.files||[]),{id:file.id,name:v.upload.name}]}
-if(old.id)next[k][next[k].findIndex(x=>x.id===id)]=rec;else next[k].push(rec);await save(next)});
+if(old.id)next[k][next[k].findIndex(x=>x.id===id)]=rec;else next[k].push(rec);await save(next);if(k==='guests'&&rec.plusOf)dayOverview(rec)});
 if(k==='guests'&&fairWindow(d)){
  const range=fairWindow(d),dates=[];for(let day=d.firstDay;day<=d.lastDay;day=shiftDay(day,1))dates.push(day);
  const selected=old.presence||dailyPlans(old).map(p=>p.day);
- form.querySelector('.actions').insertAdjacentHTML('beforebegin','<fieldset><legend>Giorni di presenza in fiera</legend>'+dates.map(day=>'<label><input type="checkbox" name="attendance" value="'+day+'" '+(selected.includes(day)?'checked':'')+'>'+H(date(day))+'</label>').join('')+'</fieldset>'+(!id?'<fieldset><legend>Primo preventivo rimborsi</legend><p>Inserisci gli importi già noti per una giornata. Puoi aggiungere altre date e spese da Presenze e rimborsi.</p><label>Data delle spese<input name="expenseDay" type="date" min="'+range[0]+'" max="'+range[1]+'"></label>'+needKinds.map((kind,i)=>'<label>'+H(kind)+' (€)<input type="number" step=".01" min="0" name="estimate'+i+'"></label>').join('')+'</fieldset>':''));
+ form.querySelector('.actions').insertAdjacentHTML('beforebegin','<fieldset><legend>Giorni di presenza in fiera</legend>'+dates.map(day=>'<label><input type="checkbox" name="attendance" value="'+day+'" '+(selected.includes(day)?'checked':'')+'>'+H(date(day))+'</label>').join('')+'</fieldset>'+(!id&&!old.plusOf?'<fieldset><legend>Primo preventivo rimborsi</legend><p>Inserisci gli importi già noti per una giornata. Puoi aggiungere altre date e spese da Presenze e rimborsi.</p><label>Data delle spese<input name="expenseDay" type="date" min="'+range[0]+'" max="'+range[1]+'"></label>'+needKinds.map((kind,i)=>'<label>'+H(kind)+' (€)<input type="number" step=".01" min="0" name="estimate'+i+'"></label>').join('')+'</fieldset>':''));
  }
  if(k==='trips'&&fairWindow(d)){const [lo,hi]=fairWindow(d);for(const field of ['start','end']){const el=form.elements[field];if(el&&!old[field]){el.min=lo+'T00:00';el.max=hi+'T23:59'}}}
 }
@@ -582,12 +615,12 @@ const tabs=['Quadro operativo','Budget e aree','Ospiti','Scalette','Logistica','
 function row(title,detail,buttons=''){return '<div class="row"><div><strong>'+H(title)+'</strong><p>'+H(detail)+'</p></div><div class="actions">'+buttons+'</div></div>'}
 function block(title,content,actions=''){return '<div class="bar"><h2>'+H(title)+'</h2><div class="actions">'+actions+'</div></div><article>'+content+'</article>'}
 const no=s=>'<div class="empty">'+H(s)+'</div>';
-function section(k,title,detail,records=d[k]){return block(title,records.map(x=>row(x.name,detail(x),(edit()?button('Modifica','edit',k+':'+x.id):'')+(k==='guests'&&edit()?(!x.plusOf?button('Aggiungi +1','plus',x.id):'')+button('Presenze e rimborsi','days',x.id)+button('Kit ospite','kit',x.id):''))).join('')||no('Nessuna voce inserita.'),edit()?button('+ '+labels[k],'edit',k+':','primary'):'')}
-function render(){if(role==='guest'){root.innerHTML='<div class="hero"><div class="eyebrow">Il mio itinerario</div><h1>'+H(d.name)+'</h1></div>'+d.guests.map(g=>block(g.name,docs('kit',g).map(s=>block(s.title,s.rows.map(x=>row(x.title,x.detail)).join(''))).join(''),button('Scarica kit personale','kit',g.id,'primary'))).join('');return}const allowed=role==='admin'?tabs:tabs.filter(t=>Object.hasOwn(permissions,t));if(!allowed.includes(tab))tab=allowed[0];let body='';
+function section(k,title,detail,records=d[k]){return block(title,records.map(x=>row(x.name,detail(x),(edit()?button('Modifica','edit',k+':'+x.id):'')+(k==='guests'&&edit()?(!x.plusOf?button('Aggiungi +1','plus',x.id):'')+button('Scheda ospite e accompagnatori','days',x.id)+button('Kit ospite','kit',x.id):''))).join('')||no('Nessuna voce inserita.'),edit()?button('+ '+labels[k],'edit',k+':','primary'):'')}
+function render(){if(role==='guest'){rememberPage({fair});root.innerHTML='<div class="hero"><div class="eyebrow">Il mio itinerario</div><h1>'+H(d.name)+'</h1></div>'+d.guests.map(g=>block(g.name,docs('kit',g).map(s=>block(s.title,s.rows.map(x=>row(x.title,x.detail)).join(''))).join(''),button('Scarica kit personale','kit',g.id,'primary'))).join('');return}const allowed=role==='admin'?tabs:tabs.filter(t=>Object.hasOwn(permissions,t));if(!allowed.includes(tab))tab=allowed[0];rememberPage({fair,tab});let body='';
 if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Ospiti in elenco'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+block('Da risolvere',msgs.map(x=>'<div class="alert">'+H(x)+'</div>').join('')||no('Nessuna segnalazione sulle voci inserite.'),edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}
 if(tab==='Quadro operativo'&&role==='admin')body+=block('Situazione del budget',budgetChart(financials(d)));
 if(tab==='Budget e aree')body=block('Budget della fiera',row('Budget assegnato',money(d.budget),edit()?button('Modifica','budget'):'')+row('Da ripartire tra le aree',money(d.budget-sum(d.areas,'amount')))+row('Cachet confermati',money(sum(active().filter(g=>g.status==='Confermato'),'fee')))+row('Logistica prenotata da C3 · a carico della fiera',money(sum(d.trips,'cost')))+row('Preventivo rimborsi separato',money(active().reduce((s,g)=>s+totalRefund(g),0))))+section('areas','Ripartizione per area',a=>{let g=active().filter(x=>x.area===a.id);return 'Assegnato '+money(a.amount)+' · Confermato '+money(sum(g.filter(x=>x.status==='Confermato'),'fee'))+' · Residuo incluse trattative '+money(a.amount-sum(g,'fee'))});
-if(tab==='Ospiti')body=section('guests','Ospiti e trattative',g=>[areaName(g.area),g.status,g.plusOf?'+1 di '+(d.guests.find(x=>x.id===g.plusOf)?.name||'ospite'):money(g.fee),g.passState,(g.presence||[]).map(x=>date(x)).join(', '),g.owner,date(g.next).replace('Da programmare','')].filter(Boolean).join(' · '));
+if(tab==='Ospiti')body=section('guests','Ospiti e trattative',g=>[areaName(g.area),g.status,g.plusOf?'+1 di '+(d.guests.find(x=>x.id===g.plusOf)?.name||'ospite'):money(g.fee),g.passState,(g.presence||[]).map(x=>date(x)).join(', '),g.owner,date(g.next).replace('Da programmare',''),...family(g).slice(1).map(x=>'+1 '+x.name)].filter(Boolean).join(' · '),d.guests.filter(x=>!x.plusOf||!d.guests.some(p=>p.id===x.plusOf)));
 if(tab==='Scalette')body=agendaView();
 if(tab==='Logistica')body=logisticsView();
 if(tab==='Documenti')body=block('Documenti per la fiera',row('Proposta e preventivo','Programma, aree, ospiti, cachet e logistica.',button('Scarica PDF','quote','','primary'))+row('Preventivo rimborsi spese','Importi per ospite, data e singola esigenza.',button('Scarica PDF','refund')))+block('Documenti personali',d.guests.map(g=>row(g.name,'Itinerario e allegati personali · '+(g.files||[]).length+' biglietti o voucher',button('Scarica kit','kit',g.id))).join('')||no('Inserisci un ospite per generare il suo itinerario.'));
@@ -601,7 +634,7 @@ if(tab==='Accessi'){
  }).join('')||no('Nessun accesso assegnato a questa fiera.'),button('Aggiungi ospite o operatore','invite','','primary'));
 }
 root.innerHTML='<div class="hero"><div class="eyebrow">Direzione ospiti / Fiera</div><h1>'+H(d.name)+'</h1></div><nav>'+allowed.map(t=>button(t,'tab',t,t===tab?'on':'')).join('')+'</nav>'+body}
-async function fairs(){const list=await api('/api/fairs');fair='';guideProfile=account.admin?'admin':list[0]?.kind;guideButton.hidden=!guideProfile;root.innerHTML='<div class="hero"><div class="eyebrow">C3 Agency / Direzione ospiti</div><h1>Le mie fiere</h1></div>'+block('Fiere in gestione',list.map(x=>row(x.name,x.summary?'Budget assegnato '+money(x.summary.budget):'Spazio operativo',button('Apri fiera','open',x.id))+(x.summary?budgetChart(x.summary):'')).join('')||no(account.admin?'Crea la prima fiera per iniziare.':'Nessuna fiera assegnata.'),account.admin?button('+ Nuova fiera','new','','primary'):'');if(account.admin&&account.email==='direzione@c3agency.it')root.insertAdjacentHTML('beforeend',button('Gestisci amministratori','admin-list'));offerGuide(guideProfile)}
+async function fairs(){const list=await api('/api/fairs');fair='';rememberPage({});guideProfile=account.admin?'admin':list[0]?.kind;guideButton.hidden=!guideProfile;root.innerHTML='<div class="hero"><div class="eyebrow">C3 Agency / Direzione ospiti</div><h1>Le mie fiere</h1></div>'+block('Fiere in gestione',list.map(x=>row(x.name,x.summary?'Budget assegnato '+money(x.summary.budget):'Spazio operativo',button('Apri fiera','open',x.id))+(x.summary?budgetChart(x.summary):'')).join('')||no(account.admin?'Crea la prima fiera per iniziare.':'Nessuna fiera assegnata.'),account.admin?button('+ Nuova fiera','new','','primary'):'');if(account.admin&&account.email==='direzione@c3agency.it')root.insertAdjacentHTML('beforeend',button('Gestisci amministratori','admin-list'));offerGuide(guideProfile)}
 const dateFields=()=>[f('firstDay','Primo giorno di fiera','date',{required:true}),f('lastDay','Ultimo giorno di fiera','date',{required:true})];
 function setupFair(){openForm('Nuova fiera',[f('name','Nome della fiera','text',{required:true}),...dateFields(),f('budget','Budget assegnato (€)','number')],{},async v=>{const r=await api('/api/fairs','POST',v);await loadFair(r.id)})}
 function docs(type,g){const mk=(title,rows)=>({title,rows}),r=(title,detail)=>({title,detail}),gs=active(),a=d.activities,t=d.trips;
@@ -612,7 +645,7 @@ return [...programSections(),mk('Aree tematiche',d.areas.map(x=>r(x.name,gs.filt
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name.replace(/[\\/:*?"<>|]/g,'-');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 async function action(act,key){
 if(act==='admin-list'){
- const admins=await api('/api/administrators');
+ const admins=await api('/api/administrators');rememberPage({admins:true});
  root.innerHTML='<div class="hero"><h1>Amministratori</h1></div>'+block('Accesso a tutte le fiere',admins.map(a=>row(a.email,a.active?'Attivo':'Da attivare',(!a.started&&!a.active?button('Mostra link di attivazione','invite-link',a.email):'')+(a.email===account.email?'':button('Revoca ruolo','admin-remove',a.email)))).join(''),button('Nomina amministratore','admin-add','','primary'))+button('Le mie fiere','admin-back');return;
 }
 if(act==='admin-back')return fairs();
