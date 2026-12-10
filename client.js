@@ -392,12 +392,16 @@ function refundDocument(gs){const rows=[];for(const g of gs){for(const p of dail
 if(g.refund)rows.push({title:g.name+' · Importo precedente da ripartire',detail:money(g.refund)});if(totalRefund(g))rows.push({title:'Totale '+g.name,detail:money(totalRefund(g))})}
 rows.push({title:'Totale preventivo rimborsi',detail:money(gs.reduce((s,g)=>s+totalRefund(g),0))});return [{title:'Rimborsi per ospite e giornata',rows}]}
 function optionsHTML(values,selected){return values.map(value=>'<option '+(value===selected?'selected':'')+'>'+H(value)+'</option>').join('')}
+function headcount(guests){
+ const companions=guests.filter(g=>g.plusOf).length;
+ return guests.length+' persone in elenco · '+(guests.length-companions)+' ospiti e '+companions+' accompagnatori (+1)';
+}
 function family(g){return [g,...d.guests.filter(x=>x.plusOf===g.id)]}
 function dayOverview(person){
  const g=d.guests.find(x=>x.id===(person.plusOf||person.id))||person;
  const group=family(g);
  tab='giorni';rememberPage({fair,guest:g.id,tab:'Ospiti'});root.innerHTML='<div class="eyebrow">Ospiti / Scheda ospite</div><h1>'+H(g.name)+'</h1>'+button('Torna agli ospiti','tab','Ospiti')+
- block('Ospite e accompagnatori',group.map(x=>row(x.name,(x.plusOf?'Accompagnatore':'Ospite')+' · Accredito: '+(x.passState||'Da verificare'),button('Modifica dati','edit','guests:'+x.id))).join(''),button('Aggiungi +1','plus',g.id))+
+ block('Ospite e accompagnatori',group.map(x=>row(x.name,(x.plusOf?'Accompagnatore':'Ospite')+' · Accredito: '+(x.passState||'Da verificare'),button('Modifica dati','edit','guests:'+x.id)+(x.plusOf?button('Rimuovi +1','remove-plus',x.id):''))).join(''),button('Aggiungi +1','plus',g.id))+
  row('Condizioni di rimborso del gruppo',g.terms||'Da definire',button('Modifica condizioni','edit','guests:'+g.id))+
  row('Rimborsi previsti per il gruppo',money(group.reduce((sum,x)=>sum+totalRefund(x),0)))+
  block('Giorni di presenza',dailyPlans(g).map(p=>row(date(p.day).trim()+' · '+money(dailyAmount(p)),p.items.map(n=>describeNeed(p.day,n)).join('\n')||'Presenza senza esigenze.',button('Modifica giornata','day',g.id+'|'+p.day))).join('')||no('Inserisci la prima giornata di presenza.'),button('+ Giornata','day',g.id+'|','primary'))+block('Rimborsi preventivati',row('Totale ospite',money(totalRefund(g)))+(g.refund?row('Importo precedente da ripartire',money(g.refund)+' · Aggiorna il residuo quando assegni le spese alle giornate.',button('Modifica residuo','legacy',g.id)):'')) ;
@@ -688,7 +692,7 @@ function block(title,content,actions=''){return '<div class="bar"><h2>'+H(title)
 const no=s=>'<div class="empty">'+H(s)+'</div>';
 function section(k,title,detail,records=d[k]){return block(title,records.map(x=>row(x.name,detail(x),(edit()?button('Modifica','edit',k+':'+x.id):'')+(k==='guests'&&edit()?(!x.plusOf?button('Aggiungi +1','plus',x.id):'')+button('Scheda ospite e accompagnatori','days',x.id)+button('Kit ospite','kit',x.id):''))).join('')||no('Nessuna voce inserita.'),edit()?button('+ '+labels[k],'edit',k+':','primary'):'')}
 function render(){if(role==='guest'){rememberPage({fair});root.innerHTML='<div class="hero"><div class="eyebrow">Il mio itinerario</div><h1>'+H(d.name)+'</h1></div>'+d.guests.map(g=>block(g.name,docs('kit',g).map(s=>block(s.title,s.rows.map(reportRow).join(''))).join(''),button('Scarica kit personale','kit',g.id,'primary'))).join('');return}const allowed=role==='admin'?tabs:tabs.filter(t=>Object.hasOwn(permissions,t));if(!allowed.includes(tab))tab=allowed[0];rememberPage({fair,tab});let body='';
-if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Ospiti in elenco'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+block('Da risolvere',msgs.map(x=>'<div class="alert">'+H(x)+'</div>').join('')||no('Nessuna segnalazione sulle voci inserite.'),edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}
+if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Persone in elenco · '+(d.guests.length-d.guests.filter(g=>g.plusOf).length)+' ospiti + '+d.guests.filter(g=>g.plusOf).length+' accompagnatori'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+block('Da risolvere',msgs.map(x=>'<div class="alert">'+H(x)+'</div>').join('')||no('Nessuna segnalazione sulle voci inserite.'),edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}
 if(tab==='Quadro operativo'&&role==='admin')body+=block('Situazione del budget',budgetChart(financials(d)));
 if(tab==='Accrediti'){
  const states=['Da richiedere','Richiesto','Confermato','Consegnato'];
@@ -702,7 +706,7 @@ if(tab==='Ospiti'){
  const matches=g=>!area||(area==='unassigned'?!d.areas.some(a=>a.id===g.area):g.area===area);
  const visible=d.guests.filter(x=>!x.plusOf||!d.guests.some(p=>p.id===x.plusOf)).filter(g=>family(g).some(matches));
  const toolbar='<div class="bar"><label>Filtra per area<select id="guest-area-filter">'+options.map(([id,label])=>'<option value="'+H(id)+'" '+(area===id?'selected':'')+'>'+H(label)+'</option>').join('')+'</select></label><span>'+visible.length+' schede ospite</span></div>';
- body=toolbar+section('guests','Ospiti e trattative',g=>[areaName(g.area),g.status,g.plusOf?'+1 di '+(d.guests.find(x=>x.id===g.plusOf)?.name||'ospite'):money(g.fee),g.passState,(g.presence||[]).map(x=>date(x)).join(', '),g.owner,date(g.next).replace('Da programmare',''),...family(g).slice(1).map(x=>'+1 '+x.name)].filter(Boolean).join(' · '),visible);
+ body=row('Totale fiera',headcount(d.guests))+(area?row('Area selezionata',headcount(d.guests.filter(matches))):'')+toolbar+section('guests','Ospiti e trattative',g=>[areaName(g.area),g.status,g.plusOf?'+1 di '+(d.guests.find(x=>x.id===g.plusOf)?.name||'ospite'):money(g.fee),g.passState,(g.presence||[]).map(x=>date(x)).join(', '),g.owner,date(g.next).replace('Da programmare',''),...family(g).slice(1).map(x=>'+1 '+x.name)].filter(Boolean).join(' · '),visible);
  if(!visible.length&&area)body=body.replace(no('Nessuna voce inserita.'),no('Nessun ospite per questa area.'));
 }
 if(tab==='Scalette')body=agendaView();
@@ -781,6 +785,13 @@ if(act==='admin-add')return openForm('Nomina amministratore globale',[f('email',
 });
 if(act==='admin-remove'&&confirm('Revocare il ruolo globale a '+key+' e chiudere le sue sessioni? Gli accessi assegnati per singola fiera resteranno disponibili.')){await api('/api/administrators','DELETE',{email:key});return action('admin-list')}
 
+if(act==='remove-plus'){
+ const child=d.guests.find(x=>x.id===key);if(!child?.plusOf||!(role==='admin'||permissions.Ospiti==='write'))return;
+ const parent=child.plusOf;
+ if(!confirm('Rimuovere '+child.name+' dagli accompagnatori? Saranno rimossi la scheda, l’accredito, le sue spese personali e il suo eventuale accesso ospite a questa fiera. Le prenotazioni e gli importi condivisi resteranno da verificare.'))return;
+ await api(apiPath()+'/companions/'+child.id,'DELETE',{parent,version});
+ await loadFair(fair);const host=d.guests.find(x=>x.id===parent);if(host)dayOverview(host);return;
+}
 if(act==='plus'){const parent=d.guests.find(x=>x.id===key);return editRow('guests','',{plusOf:key,name:'+1 di '+parent.name,passState:'Da richiedere',area:parent.area,status:parent.status,presence:parent.presence||[]})}
 if(act==='pass-state'&&tab==='Accrediti'&&edit()){
  const g=d.guests.find(x=>x.id===key);return openForm('Accredito · '+g.name,[f('passState','Stato accredito','select',{required:true,options:options(['Da richiedere','Richiesto','Confermato','Consegnato'])})],{passState:g.passState||'Da richiedere'},v=>{const next=structuredClone(d);next.guests.find(x=>x.id===key).passState=v.passState;return save(next)});
