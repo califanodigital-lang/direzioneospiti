@@ -530,7 +530,7 @@ if(tab==='Documenti')body=block('Documenti per la fiera',row('Proposta e prevent
 if(tab==='Appunti')body=section('notes','Appunti interni',n=>n.detail);
 if(tab==='Accessi')body=block('Accessi alla fiera',members.map(m=>row(m.email,(m.kind==='guest'?'Ospite':'Staff')+' · '+(m.active?'Attivo':'In attesa di attivazione'),button('Revoca','revoke',m.email))).join(''),button('Abilita accesso','invite','','primary'));
 root.innerHTML='<div class="hero"><div class="eyebrow">Direzione ospiti / Fiera</div><h1>'+H(d.name)+'</h1></div><nav>'+allowed.map(t=>button(t,'tab',t,t===tab?'on':'')).join('')+'</nav>'+body}
-async function fairs(){const list=await api('/api/fairs');fair='';guideProfile=account.admin?'admin':list[0]?.kind;guideButton.hidden=!guideProfile;root.innerHTML='<div class="hero"><div class="eyebrow">C3 Agency / Direzione ospiti</div><h1>Le mie fiere</h1></div>'+block('Fiere in gestione',list.map(x=>row(x.name,'Spazio operativo',button('Apri fiera','open',x.id))).join('')||no(account.admin?'Crea la prima fiera per iniziare.':'Nessuna fiera assegnata.'),account.admin?button('+ Nuova fiera','new','','primary'):'');offerGuide(guideProfile)}
+async function fairs(){const list=await api('/api/fairs');fair='';guideProfile=account.admin?'admin':list[0]?.kind;guideButton.hidden=!guideProfile;root.innerHTML='<div class="hero"><div class="eyebrow">C3 Agency / Direzione ospiti</div><h1>Le mie fiere</h1></div>'+block('Fiere in gestione',list.map(x=>row(x.name,'Spazio operativo',button('Apri fiera','open',x.id))).join('')||no(account.admin?'Crea la prima fiera per iniziare.':'Nessuna fiera assegnata.'),account.admin?button('+ Nuova fiera','new','','primary'):'');if(account.admin&&account.email==='direzione@c3agency.it')root.insertAdjacentHTML('beforeend',button('Gestisci amministratori','admin-list'));offerGuide(guideProfile)}
 function setupFair(){openForm('Nuova fiera',[f('name','Nome della fiera','text',{required:true}),f('budget','Budget assegnato (€)','number')],{},async v=>{const r=await api('/api/fairs','POST',v);await loadFair(r.id)})}
 function docs(type,g){const mk=(title,rows)=>({title,rows}),r=(title,detail)=>({title,detail}),gs=active(),a=d.activities,t=d.trips;
 if(type==='refund')return refundDocument(gs);
@@ -539,6 +539,18 @@ return [mk('Itinerario personale',entries.map(x=>r(date(x.when)+' · '+x.name,x.
 return [...programSections(),mk('Aree tematiche',d.areas.map(x=>r(x.name,gs.filter(g=>g.area===x.id).map(g=>g.name).join(', ')))),mk('Ospiti',gs.map(g=>r(g.name,[areaName(g.area),...a.filter(x=>x.guests.includes(g.id)).map(x=>x.name)].join(' · ')))),mk('Preventivo economico',[...gs.map(g=>r(g.name+' · '+areaName(g.area),money(g.fee))),r('Totale cachet',money(sum(gs,'fee'))),...t.filter(x=>x.cost).map(x=>r(x.kind+' · '+x.name,money(x.cost))),r('Totale logistica',money(sum(t,'cost'))),r('Totale proposta',money(sum(gs,'fee')+sum(t,'cost')))]),mk('Condizioni',[r('Logistica','Prenotazioni a cura di C3 Agency. Costi a carico della fiera.'),r('Rimborsi spese','Oggetto di preventivo separato.')])]}
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name.replace(/[\\/:*?"<>|]/g,'-');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 async function action(act,key){
+if(act==='admin-list'){
+ const admins=await api('/api/administrators');
+ root.innerHTML='<div class="hero"><h1>Amministratori</h1></div>'+block('Accesso a tutte le fiere',admins.map(a=>row(a.email,a.active?'Attivo':'Da attivare',a.email===account.email?'':button('Revoca ruolo','admin-remove',a.email))).join(''),button('Nomina amministratore','admin-add','','primary'))+button('Le mie fiere','admin-back');return;
+}
+if(act==='admin-back')return fairs();
+if(act==='admin-add')return openForm('Nomina amministratore globale',[f('email','Email del nuovo amministratore','email',{required:true})],{},async v=>{
+ if(!confirm('Confermi che '+v.email+' potrà gestire tutte le fiere, i dati degli ospiti e gli accessi di staff e ospiti?'))return;
+ const result=await api('/api/administrators','POST',v);await action('admin-list');
+ if(result.link)window.prompt('Copia e consegna privatamente questo invito personale. Scade tra 24 ore.',result.link);
+});
+if(act==='admin-remove'&&confirm('Revocare il ruolo globale a '+key+' e chiudere le sue sessioni? Gli accessi assegnati per singola fiera resteranno disponibili.')){await api('/api/administrators','DELETE',{email:key});return action('admin-list')}
+
 if(act==='new-trip')return editRow('trips','',{kind:key});
 if(act==='shuttle')return shuttleEditor(Number(key));
 if(act==='ingroup')return editRow('activities','',{stage:key});
