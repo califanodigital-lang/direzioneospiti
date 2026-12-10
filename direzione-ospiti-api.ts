@@ -102,6 +102,26 @@ Deno.serve(async req=>{
  await sql`update direzione_ospiti.accounts set totp_secret_ciphertext=${a.totp_secret_ciphertext},last_totp_step=${step} where email=${a.email}`;return session(sql,a.email)}))}
  const bearer=req.headers.get('x-c3-session')||req.headers.get('authorization')||'';if(!bearer.startsWith('Bearer '))err(401,'Accedi per continuare');const digest=hash(bearer.slice(7));
  const [u]=await db`select a.email,a.admin from direzione_ospiti.accounts a join direzione_ospiti.sessions s using(email) where s.digest=${digest} and expires>now()`;if(!u)err(401,'Sessione scaduta');
+ if(path==='administrators'){
+   if(!u.admin||u.email!=='direzione@c3agency.it')denied();
+   if(m==='GET')return reply(await db`select email,(totp_secret_ciphertext is not null) as active from direzione_ospiti.accounts where admin order by email`);
+   if(!['POST','DELETE'].includes(m))denied();
+   const v=await json(),email=String(v.email||'').trim().toLowerCase();
+   if(email===u.email||email.length>254||!/^\S+@\S+\.\S+$/.test(email))err(400,'Indirizzo non valido');
+   return reply(await db.begin(async sql=>{
+     if(m==='DELETE'){
+       await sql`update direzione_ospiti.accounts set admin=false where email=${email} and admin`;
+       await sql`delete from direzione_ospiti.sessions where email=${email}`;
+       return {ok:true};
+     }
+     const [a]=await sql`insert into direzione_ospiti.accounts(email,admin) values(${email},true) on conflict(email) do update set admin=true returning password_hash`;
+     await sql`delete from direzione_ospiti.sessions where email=${email}`;
+     if(a.password_hash)return {link:null};
+     const raw=random();
+     await sql`insert into direzione_ospiti.activations(digest,email,totp_secret_ciphertext,expires) values(${hash(raw)},${email},${seal(newSecret())},now()+interval '24 hours') on conflict(email) do update set digest=excluded.digest,totp_secret_ciphertext=excluded.totp_secret_ciphertext,expires=excluded.expires,enrollment_digest=null,enrollment_until=null`;
+     return {link:origin+'/#attiva='+raw};
+   }));
+ }
  if(path==='me'&&m==='GET')return reply({...u,tutorials:(await db`select profile from direzione_ospiti.tutorials where email=${u.email}`).map(x=>x.profile)});
  if(path==='logout'&&m==='POST'){await db`delete from direzione_ospiti.sessions where digest=${digest}`;return reply({ok:true})}
  if(path==='tutorial'&&m==='POST'){const {profile}=await json();if(!['guest','admin','staff'].includes(profile))err(400,'Profilo non valido');await db`insert into direzione_ospiti.tutorials values(${u.email},${profile}) on conflict do nothing`;return reply({ok:true})}
@@ -115,7 +135,7 @@ Deno.serve(async req=>{
  if(m==='DELETE'){await db`delete from direzione_ospiti.grants where fair=${id} and email=${email}`;return reply({ok:true})}
  if(m==='POST'){const perms={};if(v.kind==='staff')for(const s of sections){if(['read','write'].includes(v.sections?.[s]))perms[s]=s==='Documenti'?'read':v.sections[s]}
  if(!['staff','guest'].includes(v.kind)||(v.kind==='staff'?!Object.keys(perms).length:!d.guests.some(x=>x.id===v.guest)))err(400,'Assegnazione non valida');
- return reply(await db.begin(async s=>{await s`insert into direzione_ospiti.accounts(email) values(${email}) on conflict do nothing`;await s`insert into direzione_ospiti.grants values(${id},${email},${v.kind},${s.json(perms)},${v.kind==='guest'?v.guest:null}) on conflict(fair,email) do update set kind=excluded.kind,sections=excluded.sections,guest=excluded.guest`;const [a]=await s`select password_hash from direzione_ospiti.accounts where email=${email} for update`;if(a.password_hash)return {link:null};const raw=random();await s`insert into direzione_ospiti.activations(digest,email,totp_secret_ciphertext,expires) values(${hash(raw)},${email},${seal(newSecret())},now()+interval '24 hours') on conflict(email) do update set digest=excluded.digest,totp_secret_ciphertext=excluded.totp_secret_ciphertext,expires=excluded.expires`;return {link:origin+'/#attiva='+raw}}))}denied()}
+ return reply(await db.begin(async s=>{await s`insert into direzione_ospiti.accounts(email) values(${email}) on conflict do nothing`;await s`insert into direzione_ospiti.grants values(${id},${email},${v.kind},${s.json(perms)},${v.kind==='guest'?v.guest:null}) on conflict(fair,email) do update set kind=excluded.kind,sections=excluded.sections,guest=excluded.guest`;const [a]=await s`select password_hash,admin from direzione_ospiti.accounts where email=${email} for update`;if(a.admin)err(400,'Usa la gestione amministratori');if(a.password_hash)return {link:null};const raw=random();await s`insert into direzione_ospiti.activations(digest,email,totp_secret_ciphertext,expires) values(${hash(raw)},${email},${seal(newSecret())},now()+interval '24 hours') on conflict(email) do update set digest=excluded.digest,totp_secret_ciphertext=excluded.totp_secret_ciphertext,expires=excluded.expires`;return {link:origin+'/#attiva='+raw}}))}denied()}
  if(sub==='files'){if(m==='GET'&&file){if(!u.admin&&!project(d,g).guests.some(x=>x.files?.some(f=>f.id===file)))denied();const [f]=await db`select bytes from direzione_ospiti.files where fair=${id} and id=${file}`;if(!f)denied();return new Response(f.bytes,{headers:{...headers,'Content-Type':'application/pdf','Content-Disposition':'attachment'}})}
  if(m==='POST'&&!file&&(u.admin||g.sections.Ospiti==='write')){const b=await bounded(req,15e6);if(Buffer.from(b.subarray(0,5)).toString()!=='%PDF-')err(400,'Serve un PDF');return reply((await db`insert into direzione_ospiti.files(fair,bytes) values(${id},${b}) returning id`)[0])}denied()}
  if(m==='GET')return reply({role:g.kind,sections:g.sections,data:project(d,g),version:Number(fair.version)});
