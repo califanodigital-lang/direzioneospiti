@@ -92,8 +92,12 @@ Deno.serve(async req=>{
  if(pass.length<12||pass.length>512)err(400,'Scegli una password di almeno 12 caratteri');
  const encoded=await derive(pass,randomBytes(16).toString('hex'));
  return reply(await db.begin(async sql=>{const [changed]=await sql`update direzione_ospiti.accounts set password_hash=${encoded} where email=${a.email} and password_hash is null and exists(select 1 from direzione_ospiti.activations where digest=${digest} and expires>now()) returning email`;if(!changed)err(409,'Password già impostata. Accedi dalla pagina principale.');return enroll(sql,a.email)}))}
- if(path==='enroll'&&m==='POST'){const v=await json(),digest=hash(String(v.challenge));return reply(await db.begin(async sql=>{const [a]=await sql`select * from direzione_ospiti.activations where enrollment_digest=${digest} and enrollment_until>clock_timestamp() for update`;if(!a)err(401,'Tempo scaduto. Accedi di nuovo.');
- await limit('enroll/'+hash(a.email),15);const step=verify(unseal(a.totp_secret_ciphertext),String(v.code));if(step<0)err(400,'Codice Authenticator non valido');
+ if(path==='enroll'&&m==='POST'){const v=await json(),digest=hash(String(v.challenge));
+ const [pending]=await db`select email from direzione_ospiti.activations where enrollment_digest=${digest} and enrollment_until>clock_timestamp()`;
+ if(!pending)err(401,'Tempo scaduto. Accedi di nuovo.');
+ await limit('enroll/'+hash(pending.email),15);
+ return reply(await db.begin(async sql=>{const [a]=await sql`select * from direzione_ospiti.activations where enrollment_digest=${digest} and enrollment_until>clock_timestamp() for update`;if(!a)err(401,'Tempo scaduto. Accedi di nuovo.');
+ const step=verify(unseal(a.totp_secret_ciphertext),String(v.code));if(step<0)err(400,'Codice Authenticator non valido');
  const [valid]=await sql`delete from direzione_ospiti.activations where enrollment_digest=${digest} and enrollment_until>clock_timestamp() returning email`;if(!valid)err(401,'Tempo scaduto. Accedi di nuovo.');
  await sql`update direzione_ospiti.accounts set totp_secret_ciphertext=${a.totp_secret_ciphertext},last_totp_step=${step} where email=${a.email}`;return session(sql,a.email)}))}
  const bearer=req.headers.get('x-c3-session')||req.headers.get('authorization')||'';if(!bearer.startsWith('Bearer '))err(401,'Accedi per continuare');const digest=hash(bearer.slice(7));
