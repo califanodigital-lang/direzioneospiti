@@ -1,3 +1,4 @@
+function pendingFee(g){return !g.plusOf&&g.status==='In trattativa'?(Number(g.fee)||Number(g.ask)||0):0}
 function areaExtras(d){return d.areas.flatMap(area=>(area.costs||[]).map(cost=>({...cost,areaName:area.name})))}
 function extraTotal(d){return areaExtras(d).reduce((n,c)=>n+Math.round(100*c.amount),0)/100}
 function clearTripLinks(guests,removed){
@@ -7,13 +8,13 @@ function clearTripLinks(guests,removed){
 }
 function financials(d){
  const guests=d.guests.filter(g=>g.status!=='Rinunciato'),areas=new Map();
- let fees=0,refunds=0;
- for(const g of guests){if(g.status==='Confermato'&&!g.plusOf)fees+=Number(g.fee)||0;
+ let fees=0,refunds=0,pending=0;
+ for(const g of guests){pending+=pendingFee(g);if(g.status==='Confermato'&&!g.plusOf)fees+=Number(g.fee)||0;
  const area=d.areas.find(x=>x.id===g.area)?.name||'Senza area';
  let subtotal=Number(g.refund)||0;for(const p of g.days||[])for(const n of p.items||[])if(n.mode==='Rimborso ospite')subtotal+=Number(n.amount)||0;
  areas.set(area,(areas.get(area)||0)+subtotal);refunds+=subtotal}
  const travel=d.trips.reduce((n,t)=>n+(Number(t.cost)||0),0),budget=Number(d.budget)||0;
- const extras=extraTotal(d);return {budget,fees,refunds,travel,extras,left:budget-fees-refunds-travel-extras,areas:[...areas]};
+ const extras=extraTotal(d);return {budget,fees,pending,refunds,travel,extras,left:budget-fees-pending-refunds-travel-extras,areas:[...areas]};
 }
 function validDay(s){return typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s}
 function shiftDay(s,n){const dt=new Date(s+'T00:00:00Z');dt.setUTCDate(dt.getUTCDate()+n);return dt.toISOString().slice(0,10)}
