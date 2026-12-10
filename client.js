@@ -324,7 +324,7 @@ function configureSharedGuests(k,record){
 function agendaDays(records){
  const groups=new Map();
  for(const a of [...records].sort((a,b)=>(a.start||'9999').localeCompare(b.start||'9999'))){const key=a.start?.slice(0,10)||'';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(a)}
- const html=[...groups].map(([day,acts])=>'<section class="agenda-day"><h3>'+H(day?new Intl.DateTimeFormat('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date(day+'T12:00:00')):'Da programmare')+'</h3>'+acts.map(a=>'<div class="agenda-slot"><div class="slot-time">'+H(a.start?a.start.slice(11):'—')+'<small>'+H(a.end?a.end.slice(11):'')+'</small></div><div><span class="pill">'+H(stageName(a.stage))+'</span><h3>'+H(a.name)+'</h3><div class="guest-tags">'+((a.guests||[]).map(id=>d.guests.find(g=>g.id===id)).filter(Boolean).map(g=>'<span>'+H(activityPerson(a,g))+'</span>').join('')||'<small>Ospiti da assegnare</small>')+'</div>'+(a.call?'<small>Convocazione '+H(date(a.call))+'</small>':'')+'</div>'+(edit()?button('Modifica','edit','activities:'+a.id):'')+'</div>').join('')+'</section>').join('');
+ const html=[...groups].map(([day,acts])=>'<section class="agenda-day"><h3>'+H(day?new Intl.DateTimeFormat('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date(day+'T12:00:00')):'Da programmare')+'</h3>'+acts.map(a=>'<div class="agenda-slot"><div class="slot-time">'+H(a.start?a.start.slice(11):'—')+'<small>'+H(a.end?a.end.slice(11):'')+'</small></div><div><span class="pill">'+H(stageName(a.stage))+'</span><h3>'+H(a.name)+'</h3><div class="guest-tags">'+((a.guests||[]).map(id=>d.guests.find(g=>g.id===id)).filter(Boolean).map(g=>'<span>'+H(activityPerson(a,g))+'</span>').join('')||'<small>Ospiti da assegnare</small>')+'</div>'+(a.call?'<small>Convocazione '+H(date(a.call))+'</small>':'')+'</div>'+(edit()?'<div class="actions">'+button('Modifica','edit','activities:'+a.id)+button('Elimina','delete-activity',a.id)+'</div>':'')+'</div>').join('')+'</section>').join('');
  return html;
 }
 
@@ -649,7 +649,16 @@ function render(){if(role==='guest'){rememberPage({fair});root.innerHTML='<div c
 if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Ospiti in elenco'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+block('Da risolvere',msgs.map(x=>'<div class="alert">'+H(x)+'</div>').join('')||no('Nessuna segnalazione sulle voci inserite.'),edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}
 if(tab==='Quadro operativo'&&role==='admin')body+=block('Situazione del budget',budgetChart(financials(d)));
 if(tab==='Budget e aree')body=block('Budget della fiera',row('Budget assegnato',money(d.budget),edit()?button('Modifica','budget'):'')+row('Da ripartire tra le aree',money(d.budget-sum(d.areas,'amount')))+row('Cachet confermati',money(sum(active().filter(g=>g.status==='Confermato'),'fee')))+row('Logistica prenotata da C3 · a carico della fiera',money(sum(d.trips,'cost')))+row('Preventivo rimborsi separato',money(active().reduce((s,g)=>s+totalRefund(g),0))))+section('areas','Ripartizione per area',a=>{let g=active().filter(x=>x.area===a.id);return 'Assegnato '+money(a.amount)+' · Confermato '+money(sum(g.filter(x=>x.status==='Confermato'),'fee'))+' · Residuo incluse trattative '+money(a.amount-sum(g,'fee'))});
-if(tab==='Ospiti')body=section('guests','Ospiti e trattative',g=>[areaName(g.area),g.status,g.plusOf?'+1 di '+(d.guests.find(x=>x.id===g.plusOf)?.name||'ospite'):money(g.fee),g.passState,(g.presence||[]).map(x=>date(x)).join(', '),g.owner,date(g.next).replace('Da programmare',''),...family(g).slice(1).map(x=>'+1 '+x.name)].filter(Boolean).join(' · '),d.guests.filter(x=>!x.plusOf||!d.guests.some(p=>p.id===x.plusOf)));
+if(tab==='Ospiti'){
+ const options=[['','Tutte le aree'],...d.areas.map(a=>[a.id,a.name]),['unassigned','Senza area']];
+ const saved=sessionStorage.getItem('c3.area.'+account.email+'.'+fair);
+ const area=options.some(([id])=>id===saved)?saved:'';
+ const matches=g=>!area||(area==='unassigned'?!d.areas.some(a=>a.id===g.area):g.area===area);
+ const visible=d.guests.filter(x=>!x.plusOf||!d.guests.some(p=>p.id===x.plusOf)).filter(g=>family(g).some(matches));
+ const toolbar='<div class="bar"><label>Filtra per area<select id="guest-area-filter">'+options.map(([id,label])=>'<option value="'+H(id)+'" '+(area===id?'selected':'')+'>'+H(label)+'</option>').join('')+'</select></label><span>'+visible.length+' schede ospite</span></div>';
+ body=toolbar+section('guests','Ospiti e trattative',g=>[areaName(g.area),g.status,g.plusOf?'+1 di '+(d.guests.find(x=>x.id===g.plusOf)?.name||'ospite'):money(g.fee),g.passState,(g.presence||[]).map(x=>date(x)).join(', '),g.owner,date(g.next).replace('Da programmare',''),...family(g).slice(1).map(x=>'+1 '+x.name)].filter(Boolean).join(' · '),visible);
+ if(!visible.length&&area)body=body.replace(no('Nessuna voce inserita.'),no('Nessun ospite per questa area.'));
+}
 if(tab==='Scalette')body=agendaView();
 if(tab==='Logistica')body=logisticsView();
 if(tab==='Documenti')body=block('Documenti per la fiera',row('Proposta e preventivo','Programma, aree, ospiti, cachet e logistica.',button('Scarica PDF','quote','','primary'))+row('Preventivo rimborsi spese','Importi per ospite, data e singola esigenza.',button('Scarica PDF','refund')))+block('Documenti personali',d.guests.map(g=>row(g.name,'Itinerario e allegati personali · '+(g.files||[]).length+' biglietti o voucher',button('Scarica kit','kit',g.id))).join('')||no('Inserisci un ospite per generare il suo itinerario.'));
@@ -727,6 +736,13 @@ if(act==='admin-add')return openForm('Nomina amministratore globale',[f('email',
 if(act==='admin-remove'&&confirm('Revocare il ruolo globale a '+key+' e chiudere le sue sessioni? Gli accessi assegnati per singola fiera resteranno disponibili.')){await api('/api/administrators','DELETE',{email:key});return action('admin-list')}
 
 if(act==='plus'){const parent=d.guests.find(x=>x.id===key);return editRow('guests','',{plusOf:key,name:'+1 di '+parent.name,passState:'Da richiedere',area:parent.area,status:parent.status,presence:parent.presence||[]})}
+if(act==='delete-activity'){
+ if(tab!=='Scalette'||!edit())return;
+ const item=d.activities.find(a=>a.id===key);if(!item)return;
+ const attendees=names(item.guests);
+ if(!confirm('Eliminare '+item.name+' dalla scaletta?'+(item.start?'\n'+date(item.start):'')+(attendees?'\nOspiti: '+attendees:'')+'\nL’attività sarà rimossa dai programmi degli ospiti.'))return;
+ const next=structuredClone(d);next.activities=next.activities.filter(a=>a.id!==key);return save(next);
+}
 if(act==='delete-trip'){
  if(tab!=='Logistica'||!edit())return;
  const trip=d.trips.find(t=>t.id===key);if(!trip)return;
@@ -748,6 +764,7 @@ if(act==='invite')return inviteMember();
 if(act==='revoke'&&confirm('Revocare questo accesso?')){await api(apiPath()+'/members','DELETE',{email:key});return action('tab','Accessi')}
 if(['quote','refund','kit'].includes(act)){const g=d.guests.find(x=>x.id===key),title=act==='kit'?g.name:d.name,subtitle=act==='kit'?'Itinerario personale · '+d.name:act==='refund'?'Preventivo rimborsi spese':'Ospiti, attività e preventivo';
 const blob=await makePdf(title,subtitle,docs(act,g));if(act==='kit'&&g.files?.length){let files=[{name:'Itinerario.pdf',blob}];for(const [i,x] of g.files.entries()){const res=await portalFetch(apiPath()+'/files/'+x.id);if(!res.ok)throw Error('Allegato non disponibile: '+x.name);files.push({name:(i+1)+'-'+x.name.replace(/[\\/]/g,'-'),blob:await res.blob()})}return download(await zip(files),title+' - kit.zip')}return download(blob,title+' - '+subtitle+'.pdf')}}
+root.addEventListener('change',e=>{if(e.target.id==='guest-area-filter'){sessionStorage.setItem('c3.area.'+account.email+'.'+fair,e.target.value);render();document.getElementById('guest-area-filter')?.focus()}});
 root.onclick=async e=>{const b=e.target.closest('[data-act]');if(!b)return;b.disabled=true;try{await action(b.dataset.act,b.dataset.key)}catch(err){alert(err.message)}finally{b.disabled=false}};
 $('#switcher').onclick=()=>fairs().catch(e=>alert(e.message));startAccess().catch(e=>root.textContent=e.message);
 
