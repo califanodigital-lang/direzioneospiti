@@ -354,23 +354,26 @@ async function startAccess() {
   if (activation) return showLogin();
   try { await signedIn(); } catch { await showLogin(); }
 }
-function inviteMember(){
+function inviteMember(member){
   const sections=tabs.slice(1,-1);
   const select=(key,label,options)=>f(key,label,'select',{options});
-  openForm('Assegna un accesso · '+d.name,[
+  const initial={kind:member?.kind||'staff',email:member?.email||'',guest:member?.guest||''};
+  sections.forEach((section,i)=>initial['perm'+i]=member?.sections?.[section]||'');
+  openForm((member?'Modifica accesso · ':'Assegna un accesso · ')+d.name,[
     f('email','Email della persona','email',{required:true}),
     select('kind','Chi deve accedere?',[['staff','Operatore · sezioni della fiera'],['guest','Ospite · solo itinerario personale']]),
     select('guest','Scheda ospite da collegare',options(d.guests)),
     ...sections.map((s,i)=>select('perm'+i,s,[['','Nascosta'],['read','Può consultare'],...(s==='Documenti'?[]:[['write','Può consultare e modificare']])]))
-  ],{kind:'staff'},async v=>{
+  ],initial,async v=>{
     const perms=Object.fromEntries(sections.map((s,i)=>[s,v['perm'+i]]).filter(([,p])=>p));
     if(v.kind==='staff'&&!Object.keys(perms).length)throw Error('Scegli almeno una sezione per questo operatore.');
     if(v.kind==='guest'&&!v.guest)throw Error('Scegli la scheda personale. Se manca, creala prima nella sezione Ospiti.');
-    const result=await api(apiPath()+'/members','POST',{email:v.email,kind:v.kind,guest:v.kind==='guest'?v.guest:null,sections:v.kind==='staff'?perms:{}});
+    const result=await api(apiPath()+'/members',member?'PUT':'POST',{previous:member?{kind:member.kind,sections:member.sections,guest:member.guest}:undefined,email:member?.email||v.email,kind:v.kind,guest:v.kind==='guest'?v.guest:null,sections:v.kind==='staff'?perms:{}});
     await action('tab','Accessi');
     if(result.link)window.prompt('Copia il link personale. Puoi riaprirlo dalla lista degli accessi.',result.link);
   });
   const el=form.elements;
+  if(member){el.email.readOnly=true;form.querySelector('[type=submit]').textContent='Salva modifiche'}
   el.kind.querySelector('option[value=""]')?.remove();
   for(let i=0;i<sections.length;i++)el['perm'+i].querySelector('option[value=""]')?.remove();
   const summary=document.createElement('p');summary.setAttribute('aria-live','polite');form.querySelector('.actions').before(summary);
@@ -548,7 +551,7 @@ if(tab==='Accessi'){
  body=block('Quale accesso vuoi assegnare?',row('Ospite','Vede solo il programma e l’itinerario della scheda ospite che colleghi.')+row('Operatore','Per questa fiera scegli le sezioni che può consultare o modificare.')+row('Amministratore','Gestisce tutte le fiere, i dati e gli accessi di ospiti e operatori.',owner?button('Gestisci amministratori','admin-list'):''))+
  block('Accessi assegnati · '+d.name,members.map(m=>{
  const scope=m.admin?'Amministratore · tutte le fiere':m.kind==='guest'?'Ospite · '+(d.guests.find(g=>g.id===m.guest)?.name||'Scheda ospite'): 'Operatore · '+Object.entries(m.sections||{}).map(([s,p])=>s+' ('+(p==='write'?'modifica':'lettura')+')').join(', ');
- return row(m.email,scope+' · '+(m.ready?'Attivo':m.active?'Authenticator da completare':'Da attivare'),(!m.active&&(!m.admin||owner)?button('Mostra link di attivazione','invite-link',m.email):'')+button('Revoca accesso alla fiera','revoke',m.email))
+ return row(m.email,scope+' · '+(m.ready?'Attivo':m.active?'Authenticator da completare':'Da attivare'),(!m.active&&(!m.admin||owner)?button('Mostra link di attivazione','invite-link',m.email):'')+(!m.admin?button('Modifica accesso','edit-member',m.email):'')+button('Revoca accesso alla fiera','revoke',m.email))
  }).join('')||no('Nessun accesso assegnato a questa fiera.'),button('Aggiungi ospite o operatore','invite','','primary'));
 }
 root.innerHTML='<div class="hero"><div class="eyebrow">Direzione ospiti / Fiera</div><h1>'+H(d.name)+'</h1></div><nav>'+allowed.map(t=>button(t,'tab',t,t===tab?'on':'')).join('')+'</nav>'+body}
@@ -582,6 +585,7 @@ if(act==='legacy'){const g=d.guests.find(x=>x.id===key);return openForm('Importo
 if(act==='new')return setupFair();if(act==='open')return loadFair(key);if(act==='tab'){if(key==='Accessi')members=await api(apiPath()+'/members');tab=key;return render()}if(act==='edit')return editRow(...key.split(':'));
 if(act==='budget')return openForm('Budget fiera',[f('budget','Budget assegnato (€)','number')],d,v=>save({...d,...v}));
 if(act==='invite-link'){const r=await api('/api/invitation-link','POST',{email:key,fair:fair||null});window.prompt('Link personale di attivazione · copia e condividi con il destinatario.',r.link);return}
+if(act==='edit-member'){const member=members.find(m=>m.email===key);if(member&&!member.admin)return inviteMember(member);return}
 if(act==='invite')return inviteMember();
 if(act==='revoke'&&confirm('Revocare questo accesso?')){await api(apiPath()+'/members','DELETE',{email:key});return action('tab','Accessi')}
 if(['quote','refund','kit'].includes(act)){const g=d.guests.find(x=>x.id===key),title=act==='kit'?g.name:d.name,subtitle=act==='kit'?'Itinerario personale · '+d.name:act==='refund'?'Preventivo rimborsi spese':'Ospiti, attività e preventivo';
