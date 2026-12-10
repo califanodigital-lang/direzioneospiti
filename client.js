@@ -1,3 +1,8 @@
+function clearTripLinks(guests,removed){
+ if(!removed.length)return;
+ const ids=new Set(removed);
+ for(const guest of guests)for(const day of guest.days||[])for(const item of day.items||[])if(ids.has(item.tripId))delete item.tripId;
+}
 function financials(d){
  const guests=d.guests.filter(g=>g.status!=='Rinunciato'),areas=new Map();
  let fees=0,refunds=0;
@@ -549,7 +554,7 @@ function logisticsView(){
   return groups.map(([kind,title,add])=>{
     const rows=d.trips.filter(t=>kind==='Transfer'?!['Hotel','Pasto'].includes(t.kind):t.kind===kind)
       .sort((a,b)=>(a.start||'9999').localeCompare(b.start||'9999'));
-    return block(title,rows.map(t=>row(t.name,[kind!=='Hotel'&&t.start?date(t.start):'',...logisticsDetails(t),names(t.guests),money(t.cost)].filter(Boolean).join(' · '),edit()?button('Modifica','edit','trips:'+t.id):'')).join('')||no('Nessuna prenotazione inserita.'),edit()?button(add,'new-trip',kind,'primary'):'')+(kind==='Transfer'?shuttleBoard():'');
+    return block(title,rows.map(t=>row(t.name,[kind!=='Hotel'&&t.start?date(t.start):'',...logisticsDetails(t),names(t.guests),money(t.cost)].filter(Boolean).join(' · '),edit()?button('Modifica','edit','trips:'+t.id)+button('Elimina','delete-trip',t.id):'')).join('')||no('Nessuna prenotazione inserita.'),edit()?button(add,'new-trip',kind,'primary'):'')+(kind==='Transfer'?shuttleBoard():'');
   }).join('');
 }
 
@@ -575,7 +580,7 @@ function reconcile(base,mine,live){
  if([base,mine,live].every(x=>x&&typeof x==='object'&&!Array.isArray(x))){const out={};for(const k of new Set([...Object.keys(live),...Object.keys(mine),...Object.keys(base)])){const v=reconcile(base[k],mine[k],live[k]);if(v!==undefined)out[k]=v}return out}
  throw Error('Un altro operatore ha modificato lo stesso campo. Copia la tua modifica e riapri la fiera per confrontarla.');
 }
-async function save(next){let current=version,change=next;for(let i=0;i<5;i++){try{const r=await api(apiPath(),'PUT',{data:change,version:current});version=r.version;d=change;render();return}catch(e){if(!/Riapri la fiera/i.test(e.message))throw e;const fresh=await api(apiPath());if(fresh.role!==role||JSON.stringify(fresh.sections)!==JSON.stringify(permissions))throw Error('Permessi aggiornati. Riapri la fiera.');change=reconcile(d,next,fresh.data);current=fresh.version}}throw Error('Salvataggi simultanei in corso. Premi di nuovo Salva.')}
+async function save(next){let current=version,change=next;for(let i=0;i<5;i++){try{const r=await api(apiPath(),'PUT',{data:change,version:current});clearTripLinks(change.guests,r.removedTrips||[]);version=r.version;d=change;render();return}catch(e){if(!/Riapri la fiera/i.test(e.message))throw e;const fresh=await api(apiPath());if(fresh.role!==role||JSON.stringify(fresh.sections)!==JSON.stringify(permissions))throw Error('Permessi aggiornati. Riapri la fiera.');change=reconcile(d,next,fresh.data);current=fresh.version}}throw Error('Salvataggi simultanei in corso. Premi di nuovo Salva.')}
 
 const options=(a)=>a.map(x=>typeof x==='string'?[x,x]:[x.id,x.name]);
 const f=(key,label,type='text',opts={})=>({key,label,type,...opts});
@@ -722,6 +727,13 @@ if(act==='admin-add')return openForm('Nomina amministratore globale',[f('email',
 if(act==='admin-remove'&&confirm('Revocare il ruolo globale a '+key+' e chiudere le sue sessioni? Gli accessi assegnati per singola fiera resteranno disponibili.')){await api('/api/administrators','DELETE',{email:key});return action('admin-list')}
 
 if(act==='plus'){const parent=d.guests.find(x=>x.id===key);return editRow('guests','',{plusOf:key,name:'+1 di '+parent.name,passState:'Da richiedere',area:parent.area,status:parent.status,presence:parent.presence||[]})}
+if(act==='delete-trip'){
+ if(tab!=='Logistica'||!edit())return;
+ const trip=d.trips.find(t=>t.id===key);if(!trip)return;
+ const people=names(trip.guests);
+ if(!confirm('Eliminare dal portale '+trip.name+'?'+(people?'\nOspiti associati: '+people:'')+'\nIl servizio sarà rimosso dagli itinerari e il budget sarà aggiornato. Eventuali richieste di transfer collegate torneranno da organizzare.'))return;
+ const next=structuredClone(d);next.trips=next.trips.filter(t=>t.id!==key);return save(next);
+}
 if(act==='new-trip')return editRow('trips','',{kind:key});
 if(act==='shuttle')return shuttleEditor(Number(key));
 if(act==='ingroup')return editRow('activities','',{stage:key});
