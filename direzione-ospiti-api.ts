@@ -1,9 +1,22 @@
+function financials(d){
+ const guests=d.guests.filter(g=>g.status!=='Rinunciato'),areas=new Map();
+ let fees=0,refunds=0;
+ for(const g of guests){if(g.status==='Confermato'&&!g.plusOf)fees+=Number(g.fee)||0;
+ const area=d.areas.find(x=>x.id===g.area)?.name||'Senza area';
+ let subtotal=Number(g.refund)||0;for(const p of g.days||[])for(const n of p.items||[])if(n.mode==='Rimborso ospite')subtotal+=Number(n.amount)||0;
+ areas.set(area,(areas.get(area)||0)+subtotal);refunds+=subtotal}
+ const travel=d.trips.reduce((n,t)=>n+(Number(t.cost)||0),0),budget=Number(d.budget)||0;
+ return {budget,fees,refunds,travel,left:budget-fees-refunds-travel,areas:[...areas]};
+}
+function validDay(s){return typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s}
+function shiftDay(s,n){const dt=new Date(s+'T00:00:00Z');dt.setUTCDate(dt.getUTCDate()+n);return dt.toISOString().slice(0,10)}
+function fairWindow(d){if(!validDay(d.firstDay)||!validDay(d.lastDay)||d.lastDay<d.firstDay)return null;const weekday=s=>(new Date(s+'T00:00:00Z').getUTCDay()+6)%7;return [shiftDay(d.firstDay,-weekday(d.firstDay)),shiftDay(d.lastDay,13-weekday(d.lastDay))]}
 export const sections=['Budget e aree','Ospiti','Scalette','Logistica','Documenti','Appunti'];
 const pick=(x,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));
 export const blank=name=>({name,budget:0,areas:[],guests:[],stages:[],activities:[],trips:[],notes:[]});
 export function project(d,g){
  if(g.kind==='admin')return d;
- const out=blank(d.name);
+ const out={...blank(d.name),...pick(d,["firstDay","lastDay"])};
  if(g.kind==='guest'){const person=d.guests.find(x=>x.id===g.guest);if(!person)return out;
  out.guests=[{...pick(person,['id','name','owner','files']),days:(person.days||[]).map(day=>({day:day.day,items:day.items.map(item=>pick(item,['kind','route','from','to','time','tripId']))}))}];
  out.activities=d.activities.filter(x=>x.guests.includes(person.id)).map(x=>({...pick(x,['id','name','stage','start','end','call','detail']),guests:[person.id]}));
@@ -18,7 +31,7 @@ export function project(d,g){
  else if(budget||agenda||travel||docs)out.guests=d.guests.map(x=>{const keys=['id','name'];if(budget||docs)keys.push('area','status','fee','refund');if(docs)keys.push('owner','files','terms','days');else if(travel)keys.push('days','status');const rec=pick(x,keys);if(budget&&!docs&&!travel)rec.days=(x.days||[]).map(day=>({day:day.day,items:day.items.map(n=>pick(n,['amount','mode']))}));return rec});
  if(has('Appunti'))out.notes=d.notes;return out
 }
-const owner={budget:'Budget e aree',areas:'Budget e aree',guests:'Ospiti',stages:'Scalette',activities:'Scalette',trips:'Logistica',notes:'Appunti'};
+const owner={firstDay:'Budget e aree',lastDay:'Budget e aree',budget:'Budget e aree',areas:'Budget e aree',guests:'Ospiti',stages:'Scalette',activities:'Scalette',trips:'Logistica',notes:'Appunti'};
 export function mergeChanges(current,incoming,g){
  if(!incoming||typeof incoming!=='object')return null;
  const visible=project(current,g),next={...current};
@@ -30,7 +43,8 @@ export function mergeChanges(current,incoming,g){
  if(JSON.stringify(copy)!==JSON.stringify(incoming.guests))return null;
  next.guests=current.guests.map(x=>{const y=copy.find(v=>v.id===x.id);return y?{...x,days:y.days||[]}:x});continue}
  return null}
- if(field==='budget'){if(!Number.isFinite(incoming.budget)||incoming.budget<0)return null}
+ if(field==='firstDay'||field==='lastDay'){if(!validDay(incoming[field]))return null}
+ else if(field==='budget'){if(!Number.isFinite(incoming.budget)||incoming.budget<0)return null}
  else if(!Array.isArray(incoming[field])||incoming[field].some(x=>!x||typeof x.id!=='string')||new Set(incoming[field].map(x=>x.id)).size!==incoming[field].length)return null;
  next[field]=incoming[field]
  }return next
@@ -142,8 +156,8 @@ Deno.serve(async req=>{
  if(path==='me'&&m==='GET')return reply({...u,tutorials:(await db`select profile from direzione_ospiti.tutorials where email=${u.email}`).map(x=>x.profile)});
  if(path==='logout'&&m==='POST'){await db`delete from direzione_ospiti.sessions where digest=${digest}`;return reply({ok:true})}
  if(path==='tutorial'&&m==='POST'){const {profile}=await json();if(!['guest','admin','staff'].includes(profile))err(400,'Profilo non valido');await db`insert into direzione_ospiti.tutorials values(${u.email},${profile}) on conflict do nothing`;return reply({ok:true})}
- if(path==='fairs'&&m==='GET')return reply(u.admin?await db`select id,name from direzione_ospiti.fairs order by name`:await db`select f.id,f.name,g.kind from direzione_ospiti.fairs f join direzione_ospiti.grants g on g.fair=f.id where email=${u.email} order by f.name`);
- if(path==='fairs'&&m==='POST'&&u.admin){const {name,budget}=await json();if(typeof name!=='string'||!name.trim()||!Number.isFinite(budget)||budget<0)err(400,'Dati fiera non validi');return reply((await db`insert into direzione_ospiti.fairs(name,data) values(${name},${db.json({...blank(name),budget})}) returning id`)[0])}
+ if(path==='fairs'&&m==='GET')return reply(u.admin?(await db`select id,name,data from direzione_ospiti.fairs order by name`).map(({id,name,data})=>({id,name,summary:financials(data)})):await db`select f.id,f.name,g.kind from direzione_ospiti.fairs f join direzione_ospiti.grants g on g.fair=f.id where email=${u.email} order by f.name`);
+ if(path==='fairs'&&m==='POST'&&u.admin){const {name,budget,firstDay,lastDay}=await json();if(!fairWindow({firstDay,lastDay}))err(400,"Indica inizio e fine della fiera.");if(typeof name!=='string'||!name.trim()||!Number.isFinite(budget)||budget<0)err(400,'Dati fiera non validi');return reply((await db`insert into direzione_ospiti.fairs(name,data) values(${name},${db.json({...blank(name),budget,firstDay,lastDay})}) returning id`)[0])}
  const match=path?.match(/^fairs\/([a-f0-9-]{36})(?:\/(members|files)(?:\/([a-f0-9-]{36}))?)?$/);if(!match)denied();
  const [,id,sub,file]=match;const g=u.admin?{kind:'admin',sections:Object.fromEntries(sections.map(x=>[x,'write']))}:(await db`select kind,sections,guest from direzione_ospiti.grants where fair=${id} and email=${u.email}`)[0];if(!g)denied();
  const [fair]=await db`select data,version from direzione_ospiti.fairs where id=${id}`;if(!fair)denied();const d=fair.data;
@@ -169,6 +183,19 @@ Deno.serve(async req=>{
  if(sub==='files'){if(m==='GET'&&file){if(!u.admin&&!project(d,g).guests.some(x=>x.files?.some(f=>f.id===file)))denied();const [f]=await db`select bytes from direzione_ospiti.files where fair=${id} and id=${file}`;if(!f)denied();return new Response(f.bytes,{headers:{...headers,'Content-Type':'application/pdf','Content-Disposition':'attachment'}})}
  if(m==='POST'&&!file&&(u.admin||g.sections.Ospiti==='write')){const b=await bounded(req,15e6);if(Buffer.from(b.subarray(0,5)).toString()!=='%PDF-')err(400,'Serve un PDF');return reply((await db`insert into direzione_ospiti.files(fair,bytes) values(${id},${b}) returning id`)[0])}denied()}
  if(m==='GET')return reply({role:g.kind,sections:g.sections,data:project(d,g),version:Number(fair.version)});
- if(m==='PUT'&&g.kind!=='guest'){const v=await json();if(v.version!==Number(fair.version))err(409,'Riapri la fiera prima di salvare');const next=mergeChanges(d,v.data,g);if(!next)err(403,'Modifica non consentita');const r=await db`update direzione_ospiti.fairs set data=${db.json(next)},version=version+1 where id=${id} and version=${v.version} and (${u.admin} or exists(select 1 from direzione_ospiti.grants where fair=${id} and email=${u.email} and kind=${g.kind} and sections=${db.json(g.sections)})) returning version`;if(!r.length)err(409,'Riapri la fiera');return reply({version:Number(r[0].version)})}denied()
+ if(m==='PUT'&&g.kind!=='guest'){const v=await json();if(v.version!==Number(fair.version))err(409,'Riapri la fiera prima di salvare');const next=mergeChanges(d,v.data,g);if(!next)err(403,'Modifica non consentita');validateSchedule(d,next);const r=await db`update direzione_ospiti.fairs set data=${db.json(next)},version=version+1 where id=${id} and version=${v.version} and (${u.admin} or exists(select 1 from direzione_ospiti.grants where fair=${id} and email=${u.email} and kind=${g.kind} and sections=${db.json(g.sections)})) returning version`;if(!r.length)err(409,'Riapri la fiera');return reply({version:Number(r[0].version)})}denied()
  }catch(e){return reply({error:e.status?e.message:'Errore del servizio'},e.status||500)}
 });
+
+function validateSchedule(old,next){
+ const range=fairWindow(next);
+ if((next.firstDay||next.lastDay)&&!range)err(400,'Controlla le date della fiera.');
+ function expenseDate(value,prior){if(!value||value===prior)return;const day=value.slice(0,10);if(!range||!validDay(day)||day<range[0]||day>range[1])err(400,range?'Le spese devono cadere tra '+range.join(' e '):'Imposta prima le date della fiera in Budget e aree.')}
+ for(const trip of next.trips){const prev=old.trips.find(t=>t.id===trip.id);expenseDate(trip.start,prev?.start);expenseDate(trip.end,prev?.end)}
+ for(const g of next.guests){const prev=old.guests.find(x=>x.id===g.id);
+ if(!prev&&(!range||!g.presence?.length))err(400,'Seleziona i giorni di presenza nella fiera.');
+ if(JSON.stringify(prev?.presence)!==JSON.stringify(g.presence)&&(!range||!Array.isArray(g.presence)||!g.presence.length||g.presence.some(day=>!validDay(day)||day<next.firstDay||day>next.lastDay)))err(400,'Presenze fuori dalle date della fiera.');
+ if(g.plusOf&&(!next.guests.some(x=>x.id===g.plusOf&&!x.plusOf)||g.fee||g.ask))err(400,'Verifica ospite collegato e cachet del +1.');
+ for(const p of g.days||[]){const prior=prev?.days?.find(x=>x.day===p.day);if(!prior||JSON.stringify(p.items)!==JSON.stringify(prior.items))expenseDate(p.day,null)}
+ }
+}
