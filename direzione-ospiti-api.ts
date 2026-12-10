@@ -1,3 +1,8 @@
+function clearTripLinks(guests,removed){
+ if(!removed.length)return;
+ const ids=new Set(removed);
+ for(const guest of guests)for(const day of guest.days||[])for(const item of day.items||[])if(ids.has(item.tripId))delete item.tripId;
+}
 function financials(d){
  const guests=d.guests.filter(g=>g.status!=='Rinunciato'),areas=new Map();
  let fees=0,refunds=0;
@@ -190,7 +195,7 @@ Deno.serve(async req=>{
  if(sub==='files'){if(m==='GET'&&file){if(!u.admin&&!project(d,g).guests.some(x=>x.files?.some(f=>f.id===file)))denied();const [f]=await db`select bytes from direzione_ospiti.files where fair=${id} and id=${file}`;if(!f)denied();return new Response(f.bytes,{headers:{...headers,'Content-Type':'application/pdf','Content-Disposition':'attachment'}})}
  if(m==='POST'&&!file&&(u.admin||g.sections.Ospiti==='write')){const b=await bounded(req,15e6);if(Buffer.from(b.subarray(0,5)).toString()!=='%PDF-')err(400,'Serve un PDF');return reply((await db`insert into direzione_ospiti.files(fair,bytes) values(${id},${b}) returning id`)[0])}denied()}
  if(m==='GET')return reply({role:g.kind,sections:g.sections,data:project(d,g),version:Number(fair.version)});
- if(m==='PUT'&&g.kind!=='guest'){const v=await json();if(v.version!==Number(fair.version))err(409,'Riapri la fiera prima di salvare');const next=mergeChanges(d,v.data,g);if(!next)err(403,'Modifica non consentita');validateSchedule(d,next);const r=await db`update direzione_ospiti.fairs set data=${db.json(next)},version=version+1 where id=${id} and version=${v.version} and (${u.admin} or exists(select 1 from direzione_ospiti.grants where fair=${id} and email=${u.email} and kind=${g.kind} and sections=${db.json(g.sections)})) returning version`;if(!r.length)err(409,'Riapri la fiera');return reply({version:Number(r[0].version)})}denied()
+ if(m==='PUT'&&g.kind!=='guest'){const v=await json();if(v.version!==Number(fair.version))err(409,'Riapri la fiera prima di salvare');const next=mergeChanges(d,v.data,g);if(!next)err(403,'Modifica non consentita');validateSchedule(d,next);const retained=new Set(next.trips.map(t=>t.id));const removedTrips=d.trips.filter(t=>!retained.has(t.id)).map(t=>t.id);clearTripLinks(next.guests,removedTrips);const r=await db`update direzione_ospiti.fairs set data=${db.json(next)},version=version+1 where id=${id} and version=${v.version} and (${u.admin} or exists(select 1 from direzione_ospiti.grants where fair=${id} and email=${u.email} and kind=${g.kind} and sections=${db.json(g.sections)})) returning version`;if(!r.length)err(409,'Riapri la fiera');return reply({version:Number(r[0].version),removedTrips})}denied()
  }catch(e){return reply({error:e.status?e.message:'Errore del servizio'},e.status||500)}
 });
 
