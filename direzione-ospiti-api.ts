@@ -1,3 +1,5 @@
+function areaExtras(d){return d.areas.flatMap(area=>(area.costs||[]).map(cost=>({...cost,areaName:area.name})))}
+function extraTotal(d){return areaExtras(d).reduce((n,c)=>n+Math.round(100*c.amount),0)/100}
 function clearTripLinks(guests,removed){
  if(!removed.length)return;
  const ids=new Set(removed);
@@ -11,12 +13,12 @@ function financials(d){
  let subtotal=Number(g.refund)||0;for(const p of g.days||[])for(const n of p.items||[])if(n.mode==='Rimborso ospite')subtotal+=Number(n.amount)||0;
  areas.set(area,(areas.get(area)||0)+subtotal);refunds+=subtotal}
  const travel=d.trips.reduce((n,t)=>n+(Number(t.cost)||0),0),budget=Number(d.budget)||0;
- return {budget,fees,refunds,travel,left:budget-fees-refunds-travel,areas:[...areas]};
+ const extras=extraTotal(d);return {budget,fees,refunds,travel,extras,left:budget-fees-refunds-travel-extras,areas:[...areas]};
 }
 function validDay(s){return typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s}
 function shiftDay(s,n){const dt=new Date(s+'T00:00:00Z');dt.setUTCDate(dt.getUTCDate()+n);return dt.toISOString().slice(0,10)}
 function fairWindow(d){if(!validDay(d.firstDay)||!validDay(d.lastDay)||d.lastDay<d.firstDay)return null;const weekday=s=>(new Date(s+'T00:00:00Z').getUTCDay()+6)%7;return [shiftDay(d.firstDay,-weekday(d.firstDay)),shiftDay(d.lastDay,13-weekday(d.lastDay))]}
-export const sections=['Budget e aree','Ospiti','Scalette','Logistica','Documenti','Appunti'];
+export const sections=['Budget e aree','Ospiti','Accrediti','Scalette','Logistica','Documenti','Appunti'];
 const pick=(x,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));
 export const blank=name=>({name,budget:0,areas:[],guests:[],stages:[],activities:[],trips:[],notes:[]});
 export function project(d,g){
@@ -36,11 +38,11 @@ export function project(d,g){
  out.trips=d.trips.filter(t=>t.guests.includes(person.id)).map(x=>({...pick(x,['id','name','kind','start','end','from','to','detail','room','board','booking','hotelPhone','carrier','serviceNo']),guests:[person.id]}));return out}
  const has=s=>!!g.sections[s],budget=has('Budget e aree'),people=has('Ospiti'),agenda=has('Scalette'),travel=has('Logistica'),docs=has('Documenti');
  if(budget)out.budget=d.budget;
- if(budget||people||docs)out.areas=d.areas.map(x=>budget?x:pick(x,['id','name']));
+ if(budget||people||docs||has('Accrediti'))out.areas=d.areas.map(x=>budget?x:pick(x,docs?['id','name','costs']:['id','name']));
  if(agenda||docs){out.stages=d.stages;out.activities=d.activities}else if(travel){out.activities=d.activities.map(x=>pick(x,['id','name','guests','call','start','end']))}
  if(travel||docs)out.trips=d.trips;else if(budget)out.trips=d.trips.map(x=>pick(x,['id','cost','guests']));
  if(people)out.guests=d.guests;
- else if(budget||agenda||travel||docs)out.guests=d.guests.map(x=>{const keys=['id','name'];if(budget||docs)keys.push('area','status','fee','refund');if(budget)keys.push('ask','plusOf');if(docs)keys.push('owner','files','terms','days');else if(travel)keys.push('days','status');const rec=pick(x,keys);if(budget&&!docs&&!travel)rec.days=(x.days||[]).map(day=>({day:day.day,items:day.items.map(n=>pick(n,['amount','mode']))}));return rec});
+ else if(budget||agenda||travel||docs||has("Accrediti"))out.guests=d.guests.map(x=>{const keys=['id','name'];if(has('Accrediti')||docs)keys.push('passState','presence','plusOf','area');if(budget||docs)keys.push('area','status','fee','refund');if(budget)keys.push('ask','plusOf');if(docs)keys.push('owner','files','terms','days');else if(travel)keys.push('days','status');const rec=pick(x,keys);if(budget&&!docs&&!travel)rec.days=(x.days||[]).map(day=>({day:day.day,items:day.items.map(n=>pick(n,['amount','mode']))}));return rec});
  if(has('Appunti'))out.notes=d.notes;return out
 }
 const owner={firstDay:'Budget e aree',lastDay:'Budget e aree',budget:'Budget e aree',areas:'Budget e aree',guests:'Ospiti',stages:'Scalette',activities:'Scalette',trips:'Logistica',notes:'Appunti'};
@@ -49,6 +51,11 @@ export function mergeChanges(current,incoming,g){
  const visible=project(current,g),next={...current};
  for(const [field,section] of Object.entries(owner)){if(JSON.stringify(visible[field])===JSON.stringify(incoming[field]))continue;
  if(g.kind!=='admin'&&g.sections[section]!=='write'){
+ if(field==='guests'&&g.sections.Accrediti==='write'&&Array.isArray(incoming.guests)){
+ const states=new Map(incoming.guests.map(x=>[x.id,x.passState]));
+ const withStates=x=>{const state=states.get(x.id);return state===x.passState?x:{...x,passState:state}};
+ if(incoming.guests.every(x=>x.passState===undefined||['Da richiedere','Richiesto','Confermato','Consegnato'].includes(x.passState))&&JSON.stringify(visible.guests.map(withStates))===JSON.stringify(incoming.guests)){next.guests=current.guests.map(withStates);continue}
+ }
  if(field==='guests'&&g.sections['Logistica']==='write'){const copy=structuredClone(visible.guests);
  if(!Array.isArray(incoming.guests))return null;
  for(const x of copy){const y=incoming.guests.find(v=>v.id===x.id);for(const [i,p] of (x.days||[]).entries())for(const [j,n] of p.items.entries()){const candidate=y?.days?.[i]?.items?.[j];if(candidate?.tripId!==n.tripId&&n.kind==='Transfer'&&typeof candidate?.tripId==='string')n.tripId=candidate.tripId}}
@@ -58,6 +65,7 @@ export function mergeChanges(current,incoming,g){
  if(field==='firstDay'||field==='lastDay'){if(!validDay(incoming[field]))return null}
  else if(field==='budget'){if(!Number.isFinite(incoming.budget)||incoming.budget<0)return null}
  else if(!Array.isArray(incoming[field])||incoming[field].some(x=>!x||typeof x.id!=='string')||new Set(incoming[field].map(x=>x.id)).size!==incoming[field].length)return null;
+ if(field==='areas'&&incoming.areas.some(a=>a.costs!==undefined&&(!Array.isArray(a.costs)||a.costs.some(c=>!c||typeof c.id!=='string'||typeof c.name!=='string'||!c.name.trim()||!['Attività','Gestione'].includes(c.kind)||!Number.isFinite(c.amount)||c.amount<0))))return null;
  next[field]=incoming[field]
  }return next
 }
