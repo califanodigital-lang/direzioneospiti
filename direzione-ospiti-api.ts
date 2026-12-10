@@ -26,7 +26,7 @@ export function project(d,g){
    byDay.set(p.day,[...(byDay.get(p.day)||[]),...mine.map(n=>pick(n,['kind','route','from','to','time','tripId','vehicle','rooms']))]);
  }
  out.guests=[{...pick(person,['id','name','owner','files']),terms:(parent||person).terms,days:[...byDay].map(([day,items])=>({day,items}))}];
- out.activities=d.activities.filter(x=>x.guests.includes(person.id)).map(x=>({...pick(x,['id','name','stage','start','end','call','detail']),guests:[person.id]}));
+ out.activities=d.activities.filter(x=>x.guests.includes(person.id)).map(x=>({...pick(x,['id','name','stage','start','end','call','detail']),guestRoles:x.guestRoles?.[person.id]?{[person.id]:x.guestRoles[person.id]}:{},guests:[person.id]}));
  out.stages=d.stages.filter(s=>out.activities.some(a=>a.stage===s.id)).map(s=>pick(s,['id','name']));
  out.trips=d.trips.filter(t=>t.guests.includes(person.id)).map(x=>({...pick(x,['id','name','kind','start','end','from','to','detail','room','board','booking','hotelPhone','carrier','serviceNo']),guests:[person.id]}));return out}
  const has=s=>!!g.sections[s],budget=has('Budget e aree'),people=has('Ospiti'),agenda=has('Scalette'),travel=has('Logistica'),docs=has('Documenti');
