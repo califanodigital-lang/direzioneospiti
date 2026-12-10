@@ -58,6 +58,12 @@ const uuid=()=>crypto.randomUUID();
 async function limit(key,max){const [r]=await db`insert into direzione_ospiti.attempts values(${key},1,now()+interval '15 minutes') on conflict(key) do update set count=case when attempts.until_at<=now() then 1 else attempts.count+1 end,until_at=case when attempts.until_at<=now() then excluded.until_at else attempts.until_at end returning count`;if(r.count>max)err(429,'Troppi tentativi. Riprova più tardi.')}
 async function session(sql,email){const raw=random();await sql`insert into direzione_ospiti.sessions values(${hash(raw)},${email},now()+interval '8 hours')`;return {session:raw}}
 async function bounded(req,max){const reader=req.body?.getReader();if(!reader)return new Uint8Array();let chunks=[],size=0;for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();err(413,'File troppo grande')}chunks.push(value)}return Buffer.concat(chunks,size)}
+async function enroll(sql,email){
+ const challenge=random(), secret=newSecret(), until=new Date(Date.now()+60000);
+ const rows=await sql`update direzione_ospiti.activations set enrollment_digest=${hash(challenge)},enrollment_until=${until},totp_secret_ciphertext=case when length(totp_secret_ciphertext)=0 then ${seal(secret)} else totp_secret_ciphertext end where email=${email} returning totp_secret_ciphertext`;
+ if(!rows.length)err(403,'Richiedi un nuovo invito');
+ return {challenge,email,secret:unseal(rows[0].totp_secret_ciphertext),expires:until.toISOString()};
+}
 Deno.serve(async req=>{
  const headers={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'authorization,content-type,apikey,x-c3-session','Access-Control-Allow-Methods':'GET,POST,DELETE,PUT,OPTIONS','Cache-Control':'no-store','Vary':'Origin'};
  const reply=(v,status=200)=>Response.json(v,{status,headers});
@@ -74,15 +80,22 @@ Deno.serve(async req=>{
  await limit('login/'+hash(email),15);await limit('ip/'+hash((req.headers.get('x-forwarded-for')||'unknown').split(',')[0]),150);
  const [a]=await db`select * from direzione_ospiti.accounts where email=${email}`;
  const saved=a?.password_hash||('00'.repeat(16)+':'+'00'.repeat(32)),candidate=await derive(pass,saved.split(':')[0]);
+ if(a?.password_hash&&!a.totp_secret_ciphertext&&timingSafeEqual(Buffer.from(saved),Buffer.from(candidate)))return reply(await enroll(db,email));
  const step=a?.totp_secret_ciphertext?verify(unseal(a.totp_secret_ciphertext),String(v.code),a.last_totp_step):-1;
  if(!timingSafeEqual(Buffer.from(saved),Buffer.from(candidate))||step<0)err(401,'Credenziali o codice non validi');
  return reply(await db.begin(async s=>{const rows=await s`update direzione_ospiti.accounts set last_totp_step=${step} where email=${email} and last_totp_step<${step} and password_hash=${saved} returning email`;if(!rows.length)err(401,'Codice già utilizzato');return session(s,email)}))}
  if(path==='activate'&&m==='POST'){
- const v=await json(),digest=hash(String(v.token)),[a]=await db`select * from direzione_ospiti.activations where digest=${digest} and expires>now()`;
- if(!a)err(400,'Invito scaduto o già utilizzato');await limit('activate/'+digest,25);
- if(!a.totp_secret_ciphertext.length){const encrypted=seal(newSecret());const [updated]=await db`update direzione_ospiti.activations set totp_secret_ciphertext=COALESCE(NULLIF(totp_secret_ciphertext,''::bytea),${encrypted}) where digest=${digest} returning totp_secret_ciphertext`;if(!updated)err(400,'Invito scaduto');a.totp_secret_ciphertext=updated.totp_secret_ciphertext}const secret=unseal(a.totp_secret_ciphertext);if(v.inspect===true)return reply({email:a.email,secret});
- const pass=String(v.password||''),step=verify(secret,String(v.code));if(pass.length<12||pass.length>512||step<0)err(400,'Verifica password e codice Authenticator');
- const encoded=await derive(pass,randomBytes(16).toString('hex'));return reply(await db.begin(async s=>{const r=await s`delete from direzione_ospiti.activations where digest=${digest} and expires>now() returning email`;if(!r.length)err(400,'Invito già utilizzato');await s`update direzione_ospiti.accounts set password_hash=${encoded},totp_secret_ciphertext=${a.totp_secret_ciphertext},last_totp_step=${step} where email=${a.email}`;return session(s,a.email)}))}
+ const v=await json(),digest=hash(String(v.token)),[a]=await db`select email from direzione_ospiti.activations where digest=${digest} and expires>now()`;
+ if(!a)err(400,'Invito scaduto. Accedi con email e password se hai già iniziato la configurazione.');
+ if(v.inspect===true)return reply({email:a.email});
+ await limit('activate/'+digest,25);const pass=String(v.password||'');
+ if(pass.length<12||pass.length>512)err(400,'Scegli una password di almeno 12 caratteri');
+ const encoded=await derive(pass,randomBytes(16).toString('hex'));
+ return reply(await db.begin(async sql=>{const [changed]=await sql`update direzione_ospiti.accounts set password_hash=${encoded} where email=${a.email} and password_hash is null and exists(select 1 from direzione_ospiti.activations where digest=${digest} and expires>now()) returning email`;if(!changed)err(409,'Password già impostata. Accedi dalla pagina principale.');return enroll(sql,a.email)}))}
+ if(path==='enroll'&&m==='POST'){const v=await json(),digest=hash(String(v.challenge));return reply(await db.begin(async sql=>{const [a]=await sql`select * from direzione_ospiti.activations where enrollment_digest=${digest} and enrollment_until>clock_timestamp() for update`;if(!a)err(401,'Tempo scaduto. Accedi di nuovo.');
+ await limit('enroll/'+hash(a.email),15);const step=verify(unseal(a.totp_secret_ciphertext),String(v.code));if(step<0)err(400,'Codice Authenticator non valido');
+ const [valid]=await sql`delete from direzione_ospiti.activations where enrollment_digest=${digest} and enrollment_until>clock_timestamp() returning email`;if(!valid)err(401,'Tempo scaduto. Accedi di nuovo.');
+ await sql`update direzione_ospiti.accounts set totp_secret_ciphertext=${a.totp_secret_ciphertext},last_totp_step=${step} where email=${a.email}`;return session(sql,a.email)}))}
  const bearer=req.headers.get('x-c3-session')||req.headers.get('authorization')||'';if(!bearer.startsWith('Bearer '))err(401,'Accedi per continuare');const digest=hash(bearer.slice(7));
  const [u]=await db`select a.email,a.admin from direzione_ospiti.accounts a join direzione_ospiti.sessions s using(email) where s.digest=${digest} and expires>now()`;if(!u)err(401,'Sessione scaduta');
  if(path==='me'&&m==='GET')return reply({...u,tutorials:(await db`select profile from direzione_ospiti.tutorials where email=${u.email}`).map(x=>x.profile)});
@@ -98,7 +111,7 @@ Deno.serve(async req=>{
  if(m==='DELETE'){await db`delete from direzione_ospiti.grants where fair=${id} and email=${email}`;return reply({ok:true})}
  if(m==='POST'){const perms={};if(v.kind==='staff')for(const s of sections){if(['read','write'].includes(v.sections?.[s]))perms[s]=s==='Documenti'?'read':v.sections[s]}
  if(!['staff','guest'].includes(v.kind)||(v.kind==='staff'?!Object.keys(perms).length:!d.guests.some(x=>x.id===v.guest)))err(400,'Assegnazione non valida');
- return reply(await db.begin(async s=>{await s`insert into direzione_ospiti.accounts(email) values(${email}) on conflict do nothing`;await s`insert into direzione_ospiti.grants values(${id},${email},${v.kind},${s.json(perms)},${v.kind==='guest'?v.guest:null}) on conflict(fair,email) do update set kind=excluded.kind,sections=excluded.sections,guest=excluded.guest`;const [a]=await s`select password_hash from direzione_ospiti.accounts where email=${email} for update`;if(a.password_hash)return {link:null};const raw=random();await s`insert into direzione_ospiti.activations values(${hash(raw)},${email},${seal(newSecret())},now()+interval '24 hours') on conflict(email) do update set digest=excluded.digest,totp_secret_ciphertext=excluded.totp_secret_ciphertext,expires=excluded.expires`;return {link:origin+'/#attiva='+raw}}))}denied()}
+ return reply(await db.begin(async s=>{await s`insert into direzione_ospiti.accounts(email) values(${email}) on conflict do nothing`;await s`insert into direzione_ospiti.grants values(${id},${email},${v.kind},${s.json(perms)},${v.kind==='guest'?v.guest:null}) on conflict(fair,email) do update set kind=excluded.kind,sections=excluded.sections,guest=excluded.guest`;const [a]=await s`select password_hash from direzione_ospiti.accounts where email=${email} for update`;if(a.password_hash)return {link:null};const raw=random();await s`insert into direzione_ospiti.activations(digest,email,totp_secret_ciphertext,expires) values(${hash(raw)},${email},${seal(newSecret())},now()+interval '24 hours') on conflict(email) do update set digest=excluded.digest,totp_secret_ciphertext=excluded.totp_secret_ciphertext,expires=excluded.expires`;return {link:origin+'/#attiva='+raw}}))}denied()}
  if(sub==='files'){if(m==='GET'&&file){if(!u.admin&&!project(d,g).guests.some(x=>x.files?.some(f=>f.id===file)))denied();const [f]=await db`select bytes from direzione_ospiti.files where fair=${id} and id=${file}`;if(!f)denied();return new Response(f.bytes,{headers:{...headers,'Content-Type':'application/pdf','Content-Disposition':'attachment'}})}
  if(m==='POST'&&!file&&(u.admin||g.sections.Ospiti==='write')){const b=await bounded(req,15e6);if(Buffer.from(b.subarray(0,5)).toString()!=='%PDF-')err(400,'Serve un PDF');return reply((await db`insert into direzione_ospiti.files(fair,bytes) values(${id},${b}) returning id`)[0])}denied()}
  if(m==='GET')return reply({role:g.kind,sections:g.sections,data:project(d,g),version:Number(fair.version)});
