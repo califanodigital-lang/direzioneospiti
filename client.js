@@ -295,10 +295,31 @@ function guestPicker(field,selected){
 function activatePickers(){for(const box of form.querySelectorAll('.guest-picker')){const search=box.querySelector('.guest-search');if(!search)continue;
  const refresh=()=>{const term=search.value.toLocaleLowerCase('it').trim();for(const lab of box.querySelectorAll('.guest-check'))lab.hidden=!lab.textContent.toLocaleLowerCase('it').includes(term);const n=box.querySelectorAll('input:checked').length;box.querySelector('.selection-count').textContent=n===1?'1 ospite selezionato':n+' ospiti selezionati'};
  search.oninput=refresh;box.onchange=refresh;refresh()}}
+function activityPerson(a,g){return [g.name,a.guestRoles?.[g.id]].filter(Boolean).join(' · ')}
+function configureSharedGuests(k,record){
+ const box=form.querySelector('.guest-picker');if(!box)return;
+ const checks=[...box.querySelectorAll('input[name=guests]')];
+ const key='c3.group.'+account.email+'.'+fair;
+ let saved=[];try{saved=JSON.parse(sessionStorage.getItem(key))||[]}catch{}
+ const group=checks.filter(c=>saved.includes(c.value));
+ if(group.length>1){
+  const reuse=document.createElement('button');reuse.type='button';
+  reuse.textContent='Seleziona di nuovo: '+group.map(c=>c.parentElement.textContent.trim()).join(', ');
+  reuse.onclick=()=>{for(const c of checks)c.checked=group.includes(c);box.querySelector('.guest-search').value='';box.dispatchEvent(new Event('change'))};
+  box.querySelector('.guest-search').before(reuse);
+ }
+ if(k!=='activities')return;
+ const roles=document.createElement('fieldset');const legend=document.createElement('legend');legend.textContent='Ruolo per attività (facoltativo)';roles.append(legend);box.after(roles);
+ const rows=checks.map(c=>{
+  const label=document.createElement('label'),input=document.createElement('input');input.type='text';input.maxLength=120;input.placeholder='Es. moderatore, relatore, performer';input.dataset.roleFor=c.value;input.value=record.guestRoles?.[c.value]||'';label.append(c.parentElement.textContent.trim(),input);roles.append(label);return {c,label};
+ });
+ function refresh(){roles.hidden=!checks.some(c=>c.checked);for(const {c,label} of rows)label.style.display=c.checked?'':'none'}
+ box.addEventListener('change',refresh);refresh();
+}
 function agendaDays(records){
  const groups=new Map();
  for(const a of [...records].sort((a,b)=>(a.start||'9999').localeCompare(b.start||'9999'))){const key=a.start?.slice(0,10)||'';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(a)}
- const html=[...groups].map(([day,acts])=>'<section class="agenda-day"><h3>'+H(day?new Intl.DateTimeFormat('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date(day+'T12:00:00')):'Da programmare')+'</h3>'+acts.map(a=>'<div class="agenda-slot"><div class="slot-time">'+H(a.start?a.start.slice(11):'—')+'<small>'+H(a.end?a.end.slice(11):'')+'</small></div><div><span class="pill">'+H(stageName(a.stage))+'</span><h3>'+H(a.name)+'</h3><div class="guest-tags">'+((a.guests||[]).map(id=>d.guests.find(g=>g.id===id)).filter(Boolean).map(g=>'<span>'+H(g.name)+'</span>').join('')||'<small>Ospiti da assegnare</small>')+'</div>'+(a.call?'<small>Convocazione '+H(date(a.call))+'</small>':'')+'</div>'+(edit()?button('Modifica','edit','activities:'+a.id):'')+'</div>').join('')+'</section>').join('');
+ const html=[...groups].map(([day,acts])=>'<section class="agenda-day"><h3>'+H(day?new Intl.DateTimeFormat('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date(day+'T12:00:00')):'Da programmare')+'</h3>'+acts.map(a=>'<div class="agenda-slot"><div class="slot-time">'+H(a.start?a.start.slice(11):'—')+'<small>'+H(a.end?a.end.slice(11):'')+'</small></div><div><span class="pill">'+H(stageName(a.stage))+'</span><h3>'+H(a.name)+'</h3><div class="guest-tags">'+((a.guests||[]).map(id=>d.guests.find(g=>g.id===id)).filter(Boolean).map(g=>'<span>'+H(activityPerson(a,g))+'</span>').join('')||'<small>Ospiti da assegnare</small>')+'</div>'+(a.call?'<small>Convocazione '+H(date(a.call))+'</small>':'')+'</div>'+(edit()?button('Modifica','edit','activities:'+a.id):'')+'</div>').join('')+'</section>').join('');
  return html;
 }
 
@@ -308,7 +329,7 @@ function agendaView(){
  const top='<div class="bar"><h2>Scalette per gruppo</h2><div class="actions">'+(edit()?button('+ Gruppo','edit','stages:','primary')+button('+ Attività','edit','activities:'):'')+'</div></div>';
  return top+(groups.length?groups.map(g=>block(g.name,agendaDays(g.records)||no('Nessuna attività assegnata a questo gruppo.'),edit()?(g.id?button('Modifica gruppo','edit','stages:'+g.id):'')+button('+ Attività','ingroup',g.id):'')).join(''):'<article>'+no('Crea un gruppo e scegli il nome, ad esempio Palco principale o Attività itineranti.')+'</article>')
 }
-function programSections(){const groups=scheduleGroups();return groups.length?groups.map(g=>({title:'Programma · '+g.name,rows:[...g.records].sort((a,b)=>(a.start||'9999').localeCompare(b.start||'9999')).map(a=>({title:date(a.start)+' · '+a.name,detail:[a.end?'Fine '+date(a.end):'',names(a.guests)].filter(Boolean).join(' · ')}))})):[{title:'Programma',rows:[]}]}
+function programSections(){const groups=scheduleGroups();return groups.length?groups.map(g=>({title:'Programma · '+g.name,rows:[...g.records].sort((a,b)=>(a.start||'9999').localeCompare(b.start||'9999')).map(a=>({title:date(a.start)+' · '+a.name,detail:[a.end?'Fine '+date(a.end):'',(a.guests||[]).map(id=>d.guests.find(g=>g.id===id)).filter(Boolean).map(g=>activityPerson(a,g)).join(', ')].filter(Boolean).join(' · ')}))})):[{title:'Programma',rows:[]}]}
 
 ;
 const needKinds=['Colazione','Pranzo','Cena','Pernottamento','Trasporto','Transfer'];
@@ -499,7 +520,7 @@ guideButton.onclick=()=>{
 
 ;
 function logisticsFields(kind){
-  const people=f('guests','Ospiti associati','multi',{options:options(d.guests)});
+  const people=f('guests','Ospiti della stessa prenotazione (selezione multipla)','multi',{options:options(d.guests)});
   const title=label=>f('name',label,'text',{required:true});
   const time=(key,label)=>f(key,label,'datetime-local');
   const shared=[f('cost','Costo totale per la fiera (€)','number'),f('detail','Indicazioni per gli ospiti','textarea')];
@@ -577,6 +598,7 @@ return '<label>'+H(x.label)+el+'</label>'}).join('')+'<div id="msg" role="alert"
 activatePickers();$('#cancel').onclick=()=>modal.close();form.onsubmit=async ev=>{ev.preventDefault();const btn=form.querySelector('[type=submit]');btn.disabled=true;const values={};for(const x of fs){const el=form.elements[x.key];values[x.key]=x.type==='multi'?new FormData(form).getAll(x.key):x.type==='file'?el.files[0]:x.type==='number'?Number(el.value):el.value.trim()}try{await submit(values);modal.close()}catch(e){$('#msg').textContent=e.message}finally{btn.disabled=false}};modal.showModal()}
 function editRow(k,id,defaults={}){const old=d[k].find(r=>r.id===id)||defaults;if(k==='guests'&&!id&&!fairWindow(d))throw Error('Prima di inserire un ospite, imposta le date in Budget e aree → Modifica.');openForm(k==='trips'?(old.kind==='Hotel'?'Prenotazione hotel':old.kind==='Pasto'?'Pasto':'Spostamento'):labels[k],k==='trips'?logisticsFields(old.kind):k==='guests'?[...fields(k).filter(x=>!old.plusOf||!['fee','ask','terms'].includes(x.key)),...(old.actual?[f('actual','Rimborso riconosciuto precedente (€)','number')]:[]),f('passState','Accredito','select',{options:options(['Da richiedere','Richiesto','Confermato','Consegnato'])})]:fields(k),old,async v=>{if(v.start&&v.end&&v.end<=v.start)throw Error('La fine deve seguire l’inizio.');if(k==='activities'&&(!!v.start!==!!v.end||v.call&&v.start&&v.call>v.start))throw Error('Verifica inizio, fine e convocazione.');
 if(k==='trips'&&v.capacity&&v.capacity<v.guests.length&&v.kind==='Transfer')throw Error('I passeggeri superano i posti del mezzo.');
+if(k==='activities'){v.guestRoles=Object.fromEntries([...form.querySelectorAll('[data-role-for]')].filter(el=>v.guests.includes(el.dataset.roleFor)&&el.value.trim()).map(el=>[el.dataset.roleFor,el.value.trim()]))}
 const next=structuredClone(d),rec={...old,...v,id:old.id||crypto.randomUUID()};delete rec.upload;
 if(k==='guests'&&fairWindow(d)){
  const presence=Array.from(form.querySelectorAll('[name=attendance]:checked'),x=>x.value);
@@ -587,7 +609,8 @@ if(k==='guests'&&fairWindow(d)){
  rec.days=[...new Set([...presence,...(items.length?[day]:[])])].sort().map(x=>({day:x,items:x===day?items:[]}));
  }}
 if(v.upload){const file=await api(apiPath()+'/files','POST',v.upload);rec.files=[...(old.files||[]),{id:file.id,name:v.upload.name}]}
-if(old.id)next[k][next[k].findIndex(x=>x.id===id)]=rec;else next[k].push(rec);await save(next);if(k==='guests'&&rec.plusOf)dayOverview(rec)});
+if(old.id)next[k][next[k].findIndex(x=>x.id===id)]=rec;else next[k].push(rec);await save(next);if(['activities','trips'].includes(k)&&rec.guests?.length>1)sessionStorage.setItem('c3.group.'+account.email+'.'+fair,JSON.stringify(rec.guests));if(k==='guests'&&rec.plusOf)dayOverview(rec)});
+if(k==='activities'||k==='trips')configureSharedGuests(k,old);
 if(k==='guests'&&fairWindow(d)){
  const range=fairWindow(d),dates=[];for(let day=d.firstDay;day<=d.lastDay;day=shiftDay(day,1))dates.push(day);
  const selected=old.presence||dailyPlans(old).map(p=>p.day);
@@ -650,7 +673,7 @@ function guestReport(g){
   const stamp=a.start||a.call||a.end,day=stamp?.slice(0,10),place=d.stages.find(s=>s.id===a.stage)?.name||'Luogo da confermare';
   if(a.call)milestone(a.call,'Arrivo · '+a.name,place);
   milestone(a.start||(!a.call&&!a.end?'':(day||'')+'T'),a.name,place);
-  add(dayOf(stamp).activities,stamp,a.name,['Luogo · '+place,'Arrivo al palco o al punto di ritrovo · '+full(a.call,day),'Inizio attività · '+full(a.start,day),'Fine attività · '+full(a.end,day),a.detail].filter(Boolean).join('\n'));
+  add(dayOf(stamp).activities,stamp,a.name,[a.guestRoles?.[g.id]?'Il tuo ruolo · '+a.guestRoles[g.id]:'','Luogo · '+place,'Arrivo al palco o al punto di ritrovo · '+full(a.call,day),'Inizio attività · '+full(a.start,day),'Fine attività · '+full(a.end,day),a.detail].filter(Boolean).join('\n'));
  }
  for(const t of d.trips.filter(x=>x.guests.includes(g.id))){
   const hotel=t.kind==='Hotel',meal=t.kind==='Pasto',label=hotel?'Check-in':meal?'Pasto':'Partenza';
