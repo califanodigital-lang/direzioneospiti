@@ -1,3 +1,15 @@
+function removeCompanion(data,person){
+ const guests=data.guests.filter(g=>g.id!==person);
+ for(const g of guests)for(const p of g.days||[]){
+   p.items=p.items.filter(n=>!n.people?.includes(person)||n.people.some(id=>id!==person));
+   for(const n of p.items)if(n.people?.includes(person))n.people=n.people.filter(id=>id!==person);
+ }
+ for(const item of [...data.activities,...data.trips]){
+   if(item.guests?.includes(person))item.guests=item.guests.filter(id=>id!==person);
+   if(item.guestRoles)delete item.guestRoles[person];
+ }
+ return {...data,guests};
+}
 function pendingFee(g){return !g.plusOf&&g.status==='In trattativa'?(Number(g.fee)||Number(g.ask)||0):0}
 function areaExtras(d){return d.areas.flatMap(area=>(area.costs||[]).map(cost=>({...cost,areaName:area.name})))}
 function extraTotal(d){return areaExtras(d).reduce((n,c)=>n+Math.round(100*c.amount),0)/100}
@@ -179,9 +191,24 @@ Deno.serve(async req=>{
  if(path==='tutorial'&&m==='POST'){const {profile}=await json();if(!['guest','admin','staff'].includes(profile))err(400,'Profilo non valido');await db`insert into direzione_ospiti.tutorials values(${u.email},${profile}) on conflict do nothing`;return reply({ok:true})}
  if(path==='fairs'&&m==='GET')return reply(u.admin?(await db`select id,name,data from direzione_ospiti.fairs order by name`).map(({id,name,data})=>({id,name,summary:financials(data)})):await db`select f.id,f.name,g.kind from direzione_ospiti.fairs f join direzione_ospiti.grants g on g.fair=f.id where email=${u.email} order by f.name`);
  if(path==='fairs'&&m==='POST'&&u.admin){const {name,budget,firstDay,lastDay}=await json();if(!fairWindow({firstDay,lastDay}))err(400,"Indica inizio e fine della fiera.");if(typeof name!=='string'||!name.trim()||!Number.isFinite(budget)||budget<0)err(400,'Dati fiera non validi');return reply((await db`insert into direzione_ospiti.fairs(name,data) values(${name},${db.json({...blank(name),budget,firstDay,lastDay})}) returning id`)[0])}
- const match=path?.match(/^fairs\/([a-f0-9-]{36})(?:\/(members|files)(?:\/([a-f0-9-]{36}))?)?$/);if(!match)denied();
+ const match=path?.match(/^fairs\/([a-f0-9-]{36})(?:\/(members|files|companions)(?:\/([a-f0-9-]{36}))?)?$/);if(!match)denied();
  const [,id,sub,file]=match;const g=u.admin?{kind:'admin',sections:Object.fromEntries(sections.map(x=>[x,'write']))}:(await db`select kind,sections,guest from direzione_ospiti.grants where fair=${id} and email=${u.email}`)[0];if(!g)denied();
  const [fair]=await db`select data,version from direzione_ospiti.fairs where id=${id}`;if(!fair)denied();const d=fair.data;
+ if(sub==='companions'){
+   if(!file||m!=='DELETE'||(!u.admin&&g.sections.Ospiti!=='write'))denied();
+   const v=await json();
+   return reply(await db.begin(async sql=>{
+     if(!u.admin){const [right]=await sql`select sections from direzione_ospiti.grants where fair=${id} and email=${u.email} and kind='staff' for share`;if(right?.sections.Ospiti!=='write')denied()}
+     const [current]=await sql`select data,version from direzione_ospiti.fairs where id=${id} for update`;
+     if(!current||Number(current.version)!==v.version)err(409,'La fiera è stata aggiornata. Ricarica la scheda prima di rimuovere il +1.');
+     const child=current.data.guests.find(x=>x.id===file);
+     if(!child?.plusOf||child.plusOf!==v.parent)denied();
+     const next=removeCompanion(current.data,file);
+     await sql`delete from direzione_ospiti.grants where fair=${id} and kind='guest' and guest=${file}`;
+     await sql`update direzione_ospiti.fairs set data=${sql.json(next)},version=version+1 where id=${id}`;
+     return {ok:true};
+   }));
+ }
  if(sub==='members'){if(!u.admin)denied();if(m==='GET')return reply(await db`select email,kind,sections,guest,admin,(password_hash is not null) as active,(accounts.totp_secret_ciphertext is not null) as ready from direzione_ospiti.grants join direzione_ospiti.accounts using(email) where fair=${id}`);
  const v=await json(),email=String(v.email||'').trim().toLowerCase();if(email.length>254||!/^\S+@\S+\.\S+$/.test(email)||email===u.email)err(400,'Indirizzo non valido');
  if(m==='DELETE'){await db`delete from direzione_ospiti.grants where fair=${id} and email=${email}`;return reply({ok:true})}
