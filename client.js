@@ -127,6 +127,7 @@ function fairWindow(d){if(!validDay(d.firstDay)||!validDay(d.lastDay)||d.lastDay
     };
     start();
     for (const row of section.rows) {
+      if(row.heading){if(y+83>525)start();box(page,L,y,R-L,28,pale);text(page,row.title,L+9,y+19,15,true,blue);y+=36;continue}
       const titles=wrap(row.title,222,14,true);
       const details=wrap(row.detail,464,13);
       let cursor=0;
@@ -616,7 +617,7 @@ function row(title,detail,buttons=''){return '<div class="row"><div><strong>'+H(
 function block(title,content,actions=''){return '<div class="bar"><h2>'+H(title)+'</h2><div class="actions">'+actions+'</div></div><article>'+content+'</article>'}
 const no=s=>'<div class="empty">'+H(s)+'</div>';
 function section(k,title,detail,records=d[k]){return block(title,records.map(x=>row(x.name,detail(x),(edit()?button('Modifica','edit',k+':'+x.id):'')+(k==='guests'&&edit()?(!x.plusOf?button('Aggiungi +1','plus',x.id):'')+button('Scheda ospite e accompagnatori','days',x.id)+button('Kit ospite','kit',x.id):''))).join('')||no('Nessuna voce inserita.'),edit()?button('+ '+labels[k],'edit',k+':','primary'):'')}
-function render(){if(role==='guest'){rememberPage({fair});root.innerHTML='<div class="hero"><div class="eyebrow">Il mio itinerario</div><h1>'+H(d.name)+'</h1></div>'+d.guests.map(g=>block(g.name,docs('kit',g).map(s=>block(s.title,s.rows.map(x=>row(x.title,x.detail)).join(''))).join(''),button('Scarica kit personale','kit',g.id,'primary'))).join('');return}const allowed=role==='admin'?tabs:tabs.filter(t=>Object.hasOwn(permissions,t));if(!allowed.includes(tab))tab=allowed[0];rememberPage({fair,tab});let body='';
+function render(){if(role==='guest'){rememberPage({fair});root.innerHTML='<div class="hero"><div class="eyebrow">Il mio itinerario</div><h1>'+H(d.name)+'</h1></div>'+d.guests.map(g=>block(g.name,docs('kit',g).map(s=>block(s.title,s.rows.map(reportRow).join(''))).join(''),button('Scarica kit personale','kit',g.id,'primary'))).join('');return}const allowed=role==='admin'?tabs:tabs.filter(t=>Object.hasOwn(permissions,t));if(!allowed.includes(tab))tab=allowed[0];rememberPage({fair,tab});let body='';
 if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Ospiti in elenco'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+block('Da risolvere',msgs.map(x=>'<div class="alert">'+H(x)+'</div>').join('')||no('Nessuna segnalazione sulle voci inserite.'),edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}
 if(tab==='Quadro operativo'&&role==='admin')body+=block('Situazione del budget',budgetChart(financials(d)));
 if(tab==='Budget e aree')body=block('Budget della fiera',row('Budget assegnato',money(d.budget),edit()?button('Modifica','budget'):'')+row('Da ripartire tra le aree',money(d.budget-sum(d.areas,'amount')))+row('Cachet confermati',money(sum(active().filter(g=>g.status==='Confermato'),'fee')))+row('Logistica prenotata da C3 · a carico della fiera',money(sum(d.trips,'cost')))+row('Preventivo rimborsi separato',money(active().reduce((s,g)=>s+totalRefund(g),0))))+section('areas','Ripartizione per area',a=>{let g=active().filter(x=>x.area===a.id);return 'Assegnato '+money(a.amount)+' · Confermato '+money(sum(g.filter(x=>x.status==='Confermato'),'fee'))+' · Residuo incluse trattative '+money(a.amount-sum(g,'fee'))});
@@ -637,10 +638,51 @@ root.innerHTML='<div class="hero"><div class="eyebrow">Direzione ospiti / Fiera<
 async function fairs(){const list=await api('/api/fairs');fair='';rememberPage({});guideProfile=account.admin?'admin':list[0]?.kind;guideButton.hidden=!guideProfile;root.innerHTML='<div class="hero"><div class="eyebrow">C3 Agency / Direzione ospiti</div><h1>Le mie fiere</h1></div>'+block('Fiere in gestione',list.map(x=>row(x.name,x.summary?'Budget assegnato '+money(x.summary.budget):'Spazio operativo',button('Apri fiera','open',x.id))+(x.summary?budgetChart(x.summary):'')).join('')||no(account.admin?'Crea la prima fiera per iniziare.':'Nessuna fiera assegnata.'),account.admin?button('+ Nuova fiera','new','','primary'):'');if(account.admin&&account.email==='direzione@c3agency.it')root.insertAdjacentHTML('beforeend',button('Gestisci amministratori','admin-list'));offerGuide(guideProfile)}
 const dateFields=()=>[f('firstDay','Primo giorno di fiera','date',{required:true}),f('lastDay','Ultimo giorno di fiera','date',{required:true})];
 function setupFair(){openForm('Nuova fiera',[f('name','Nome della fiera','text',{required:true}),...dateFields(),f('budget','Budget assegnato (€)','number')],{},async v=>{const r=await api('/api/fairs','POST',v);await loadFair(r.id)})}
+function guestReport(g){
+ const days=new Map();
+ function dayOf(stamp){const key=stamp?.slice(0,10)||'';if(!days.has(key))days.set(key,{agenda:[],activities:[],logistics:[]});return days.get(key)}
+ const clock=stamp=>stamp?.slice(11,16)||'Da confermare';
+ const full=(stamp,day)=>!stamp?'Da confermare':stamp.slice(0,10)===day?clock(stamp):date(stamp);
+ function add(bucket,when,title,detail){bucket.push({when:when||'9999',title,detail})}
+ function milestone(when,title,detail){add(dayOf(when).agenda,when?.slice(11)?when:null,clock(when)+' · '+title,detail)}
+ for(const day of g.presence||[])dayOf(day);
+ for(const a of d.activities.filter(x=>x.guests.includes(g.id))){
+  const stamp=a.start||a.call||a.end,day=stamp?.slice(0,10),place=d.stages.find(s=>s.id===a.stage)?.name||'Luogo da confermare';
+  if(a.call)milestone(a.call,'Arrivo · '+a.name,place);
+  milestone(a.start||(!a.call&&!a.end?'':(day||'')+'T'),a.name,place);
+  add(dayOf(stamp).activities,stamp,a.name,['Luogo · '+place,'Arrivo al palco o al punto di ritrovo · '+full(a.call,day),'Inizio attività · '+full(a.start,day),'Fine attività · '+full(a.end,day),a.detail].filter(Boolean).join('\n'));
+ }
+ for(const t of d.trips.filter(x=>x.guests.includes(g.id))){
+  const hotel=t.kind==='Hotel',meal=t.kind==='Pasto',label=hotel?'Check-in':meal?'Pasto':'Partenza';
+  const stamp=t.start||t.end,day=stamp?.slice(0,10);
+  milestone(t.start||(day?day+'T':''),label+' · '+t.name,hotel?(t.to||t.from||''):t.from||'');
+  const details=[label+' · '+full(t.start,day), (hotel?'Check-out':meal?'Fine':'Arrivo')+' · '+full(t.end,day),hotel?(t.to||t.from):[t.from,t.to].filter(Boolean).join(' → '),t.room,t.board,t.carrier,t.serviceNo,t.hotelPhone&&'Reception · '+t.hotelPhone,t.booking&&'Prenotazione · '+t.booking,t.detail].filter(Boolean).join('\n');
+  add(dayOf(stamp).logistics,stamp,t.name,details);
+  if(t.end&&t.end.slice(0,10)!==t.start?.slice(0,10)&&t.start){milestone(t.end,(hotel?'Check-out':'Fine servizio')+' · '+t.name,t.to||'');add(dayOf(t.end).logistics,t.end,t.name,(hotel?'Check-out':'Fine servizio')+' · '+clock(t.end)+(t.to?'\n'+t.to:''))}
+ }
+ const parent=g.plusOf&&d.guests.find(x=>x.id===g.plusOf);
+ const shared=parent?dailyPlans(parent).map(p=>({...p,items:p.items.filter(n=>n.people?.includes(g.id))})).filter(p=>p.items.length):[];
+ for(const p of [...dailyPlans(g),...shared]){const day=dayOf(p.day);for(const n of p.items){
+  if(n.people&&!n.people.includes(g.id))continue;
+  if(n.tripId&&d.trips.some(t=>t.id===n.tripId&&t.guests.includes(g.id)))continue;
+  const stamp=p.day+'T'+(n.time||'');const detail=[n.rooms,n.vehicle,n.route,[n.from,n.to].filter(Boolean).join(' → '),n.time?'Orario · '+n.time:'Orario da confermare'].filter(Boolean).join('\n');
+  add(day.logistics,n.time?stamp:null,n.kind,detail);add(day.agenda,n.time?stamp:null,clock(stamp)+' · '+n.kind,[n.from,n.to].filter(Boolean).join(' → '));
+ }}
+ const sections=[];
+ for(const [key,day] of [...days].sort(([a],[b])=>(a||'9999').localeCompare(b||'9999'))){
+  const title=key?new Intl.DateTimeFormat('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(key+'T12:00:00Z')):'Data da confermare';
+  const rows=[];for(const [field,label,empty] of [['agenda','Programma della giornata','Nessun impegno programmato.'],['activities','Attività e convocazioni','Nessuna attività assegnata.'],['logistics','Logistica e pasti','Nessuna indicazione logistica inserita.']]){
+    rows.push({title:label,detail:'',heading:true},...(day[field].length?day[field].sort((a,b)=>a.when.localeCompare(b.when)):[{title:'',detail:empty}]));
+  }
+  sections.push({title,rows});
+ }
+ const info=[{title:'Referente C3',detail:g.owner||'Da assegnare'},...(totalRefund(g)?[{title:'Rimborso a fine evento',detail:money(totalRefund(g))}]:[]),...(g.terms?[{title:'Condizioni di rimborso',detail:g.terms}]:[]),...(g.files||[]).map(x=>({title:'Allegato',detail:x.name}))];
+ return [...sections,{title:'Informazioni utili',rows:info}];
+}
+function reportRow(x){return x.heading?'<h3 style="border-bottom:2px solid #9ab5d7;padding-bottom:.4rem">'+H(x.title)+'</h3>':'<div class="row"><div><strong>'+H(x.title)+'</strong><p style="white-space:pre-line">'+H(x.detail)+'</p></div></div>'}
 function docs(type,g){const mk=(title,rows)=>({title,rows}),r=(title,detail)=>({title,detail}),gs=active(),a=d.activities,t=d.trips;
 if(type==='refund')return refundDocument(gs);
-if(type==='kit'){const entries=[...a.filter(x=>x.guests.includes(g.id)).map(x=>({...x,when:x.call||x.start,line:[stageName(x.stage),'Inizio '+date(x.start),x.end?'Fine '+date(x.end):'',x.detail]})),...t.filter(x=>x.guests.includes(g.id)).map(x=>({...x,when:x.start,line:logisticsDetails(x)}))].sort((x,y)=>(x.when||'9999').localeCompare(y.when||'9999'));
-return [mk('Itinerario personale',entries.map(x=>r(date(x.when)+' · '+x.name,x.line.filter(Boolean).join(' · ')))),...needSections(g),mk('Informazioni utili',[r('Referente C3',g.owner||'Da assegnare'),...(totalRefund(g)?[r('Rimborso a fine evento',money(totalRefund(g))+' · '+(g.terms||''))]:[]),...(g.files||[]).map(x=>r('Allegato',x.name))])]}
+if(type==='kit')return guestReport(g);
 return [...programSections(),mk('Aree tematiche',d.areas.map(x=>r(x.name,gs.filter(g=>g.area===x.id).map(g=>g.name).join(', ')))),mk('Accrediti',gs.map(g=>r(g.name,[g.plusOf?'+1 di '+(gs.find(x=>x.id===g.plusOf)?.name||'ospite'):'Ospite',g.passState||'Da verificare',...(g.presence||[]).map(date)].join(' · ')))),mk('Ospiti',gs.map(g=>r(g.name,[areaName(g.area),...a.filter(x=>x.guests.includes(g.id)).map(x=>x.name)].join(' · ')))),mk('Preventivo economico',[...gs.filter(g=>!g.plusOf).map(g=>r(g.name+' · '+areaName(g.area),money(g.fee))),r('Totale cachet',money(sum(gs,'fee'))),...t.filter(x=>x.cost).map(x=>r(x.kind+' · '+x.name,money(x.cost))),r('Totale logistica',money(sum(t,'cost'))),r('Totale proposta',money(sum(gs,'fee')+sum(t,'cost')))]),mk('Condizioni',[r('Logistica','Prenotazioni a cura di C3 Agency. Costi a carico della fiera.'),r('Rimborsi spese','Oggetto di preventivo separato.')])]}
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name.replace(/[\\/:*?"<>|]/g,'-');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 async function action(act,key){
