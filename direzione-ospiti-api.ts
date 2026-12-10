@@ -150,8 +150,21 @@ Deno.serve(async req=>{
  if(sub==='members'){if(!u.admin)denied();if(m==='GET')return reply(await db`select email,kind,sections,guest,admin,(password_hash is not null) as active,(accounts.totp_secret_ciphertext is not null) as ready from direzione_ospiti.grants join direzione_ospiti.accounts using(email) where fair=${id}`);
  const v=await json(),email=String(v.email||'').trim().toLowerCase();if(email.length>254||!/^\S+@\S+\.\S+$/.test(email)||email===u.email)err(400,'Indirizzo non valido');
  if(m==='DELETE'){await db`delete from direzione_ospiti.grants where fair=${id} and email=${email}`;return reply({ok:true})}
- if(m==='POST'){const perms={};if(v.kind==='staff')for(const s of sections){if(['read','write'].includes(v.sections?.[s]))perms[s]=s==='Documenti'?'read':v.sections[s]}
+ if(m==='POST'||m==='PUT'){const perms={};if(v.kind==='staff')for(const s of sections){if(['read','write'].includes(v.sections?.[s]))perms[s]=s==='Documenti'?'read':v.sections[s]}
  if(!['staff','guest'].includes(v.kind)||(v.kind==='staff'?!Object.keys(perms).length:!d.guests.some(x=>x.id===v.guest)))err(400,'Assegnazione non valida');
+ if(m==='PUT'){
+   return reply(await db.begin(async sql=>{
+     const [a]=await sql`select admin from direzione_ospiti.accounts where email=${email} for update`;
+     if(!a||a.admin)err(409,'Controlla il ruolo nella lista aggiornata.');
+     const previous=v.previous;
+     if(!previous)err(400,'Riapri la scheda di accesso.');
+     const updated=await sql`update direzione_ospiti.grants set kind=${v.kind},sections=${sql.json(perms)},guest=${v.kind==='guest'?v.guest:null}
+       where fair=${id} and email=${email} and kind=${previous.kind} and sections::jsonb=${sql.json(previous.sections||{})}::jsonb and guest is not distinct from ${previous.guest??null}
+       returning email`;
+     if(!updated.length)err(409,'Accesso modificato o revocato nel frattempo. Chiudi la finestra e riapri la sezione Accessi.');
+     return {ok:true};
+   }));
+ }
  return reply(await db.begin(async s=>{await s`insert into direzione_ospiti.accounts(email) values(${email}) on conflict do nothing`;await s`insert into direzione_ospiti.grants values(${id},${email},${v.kind},${s.json(perms)},${v.kind==='guest'?v.guest:null}) on conflict(fair,email) do update set kind=excluded.kind,sections=excluded.sections,guest=excluded.guest`;const [a]=await s`select password_hash,admin from direzione_ospiti.accounts where email=${email} for update`;if(a.admin)err(400,'Usa la gestione amministratori');if(a.password_hash)return {link:null};const raw=random();await s`insert into direzione_ospiti.activations(digest,email,invite_ciphertext,totp_secret_ciphertext,expires) values(${hash(raw)},${email},${seal(raw)},${seal(newSecret())},now()+interval '24 hours') on conflict(email) do update set digest=excluded.digest,invite_ciphertext=excluded.invite_ciphertext,totp_secret_ciphertext=excluded.totp_secret_ciphertext,expires=excluded.expires`;return {link:origin+'/#attiva='+raw}}))}denied()}
  if(sub==='files'){if(m==='GET'&&file){if(!u.admin&&!project(d,g).guests.some(x=>x.files?.some(f=>f.id===file)))denied();const [f]=await db`select bytes from direzione_ospiti.files where fair=${id} and id=${file}`;if(!f)denied();return new Response(f.bytes,{headers:{...headers,'Content-Type':'application/pdf','Content-Disposition':'attachment'}})}
  if(m==='POST'&&!file&&(u.admin||g.sections.Ospiti==='write')){const b=await bounded(req,15e6);if(Buffer.from(b.subarray(0,5)).toString()!=='%PDF-')err(400,'Serve un PDF');return reply((await db`insert into direzione_ospiti.files(fair,bytes) values(${id},${b}) returning id`)[0])}denied()}
