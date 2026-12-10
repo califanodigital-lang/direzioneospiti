@@ -1,3 +1,4 @@
+function pendingFee(g){return !g.plusOf&&g.status==='In trattativa'?(Number(g.fee)||Number(g.ask)||0):0}
 function areaExtras(d){return d.areas.flatMap(area=>(area.costs||[]).map(cost=>({...cost,areaName:area.name})))}
 function extraTotal(d){return areaExtras(d).reduce((n,c)=>n+Math.round(100*c.amount),0)/100}
 function clearTripLinks(guests,removed){
@@ -14,7 +15,7 @@ function areaBudgets(fairData){
  for(const g of guests.values()){
   if(g.status==='Rinunciato')continue;
   const x=areaOf(g);
-  if(!g.plusOf){if(g.status==='Confermato')x.confirmed+=cents(g.fee);else x.pending+=cents(g.fee)||cents(g.ask)}
+  if(!g.plusOf){if(g.status==='Confermato')x.confirmed+=cents(g.fee);else x.pending+=cents(pendingFee(g))}
   x.refunds+=cents(totalRefund(g));
  }
  for(const trip of fairData.trips){
@@ -36,24 +37,28 @@ function areaCard(area,x){
  const tiles=metrics.map(([label,value,color,style])=>{
  const fraction=x.amount>0?Math.abs(value)/x.amount:null;
  const note=fraction===null?'Budget non assegnato':new Intl.NumberFormat('it-IT',{style:'percent',maximumFractionDigits:1}).format(fraction)+(value<0?' oltre il budget':' del budget');
- return '<div class="area-metric '+(style||'')+(value<0?' deficit':'')+'"><span>'+label+'</span><strong>'+money(value/100)+'</strong><div class="area-track" aria-hidden="true"><i style="width:'+Math.min(100,(fraction||0)*100)+'%;background:'+(value<0?'#ab3544':color)+'"></i></div><small>'+note+'</small></div>';
+ return '<div class="area-metric '+(style||'')+(value<0?' deficit':'')+'"><span>'+label+'</span><strong>'+money(value/100)+'</strong><small>'+note+'</small></div>';
  }).join('');
- return '<section class="area-budget-card"><div class="bar"><h3>'+H(area.name)+'</h3>'+(edit()?button('Modifica area','edit','areas:'+area.id):'')+'</div><div class="area-metrics">'+tiles+'</div>'+block('Voci del preventivo',costs.map(c=>row(c.name,c.kind+' · '+money(c.amount),edit()?button('Modifica','area-cost',area.id+'|'+c.id)+button('Elimina','remove-cost',area.id+'|'+c.id):'')).join('')||no('Nessuna voce di attività o gestione.'),edit()?button('Aggiungi costo','area-cost',area.id):'')+'</section>';
+ return '<section class="area-budget-card"><div class="bar"><h3>'+H(area.name)+'</h3>'+(edit()?button('Modifica area','edit','areas:'+area.id):'')+'</div>'+donut([['Cachet confermati',x.confirmed/100,'#445bb0'],['In trattativa',x.pending/100,'#dfa440'],['Rimborsi',x.refunds/100,'#c56833'],['Logistica',x.travel/100,'#9372bc'],['Attività',activity/100,'#397e92'],['Gestione',management/100,'#8e6545']],remaining/100)+'<div class="area-metrics">'+tiles+'</div>'+block('Voci del preventivo',costs.map(c=>row(c.name,c.kind+' · '+money(c.amount),edit()?button('Modifica','area-cost',area.id+'|'+c.id)+button('Elimina','remove-cost',area.id+'|'+c.id):'')).join('')||no('Nessuna voce di attività o gestione.'),edit()?button('Aggiungi costo','area-cost',area.id):'')+'</section>';
 }
 function financials(d){
  const guests=d.guests.filter(g=>g.status!=='Rinunciato'),areas=new Map();
- let fees=0,refunds=0;
- for(const g of guests){if(g.status==='Confermato'&&!g.plusOf)fees+=Number(g.fee)||0;
+ let fees=0,refunds=0,pending=0;
+ for(const g of guests){pending+=pendingFee(g);if(g.status==='Confermato'&&!g.plusOf)fees+=Number(g.fee)||0;
  const area=d.areas.find(x=>x.id===g.area)?.name||'Senza area';
  let subtotal=Number(g.refund)||0;for(const p of g.days||[])for(const n of p.items||[])if(n.mode==='Rimborso ospite')subtotal+=Number(n.amount)||0;
  areas.set(area,(areas.get(area)||0)+subtotal);refunds+=subtotal}
  const travel=d.trips.reduce((n,t)=>n+(Number(t.cost)||0),0),budget=Number(d.budget)||0;
- const extras=extraTotal(d);return {budget,fees,refunds,travel,extras,left:budget-fees-refunds-travel-extras,areas:[...areas]};
+ const extras=extraTotal(d);return {budget,fees,pending,refunds,travel,extras,left:budget-fees-pending-refunds-travel-extras,areas:[...areas]};
 }
-function budgetChart(v){
- const entries=[['Cachet confermati',v.fees,'#4466c4'],['Rimborsi previsti',v.refunds,'#c47b20'],['Logistica diretta',v.travel,'#7954a1'],['Costi attività e gestione',v.extras||0,'#386d75'],[v.left<0?'Sforamento':'Disponibile',Math.abs(v.left),v.left<0?'#b43141':'#21816a']];
- const max=Math.max(1,v.budget,...entries.map(x=>x[1]));return '<div style="padding:12px">'+entries.map(([label,n,color])=>'<div>'+H(label)+' · <b>'+money(n)+'</b><div style="background:#edf0f4;height:8px;margin:3px 0 9px;border-radius:4px"><div style="height:100%;background:'+color+';width:'+Math.min(100,n/max*100)+'%"></div></div></div>').join('')+'<strong>Rimborsi per area</strong>'+ (v.areas.length?v.areas.map(([area,n])=>'<div>'+H(area)+' · '+money(n)+'</div>').join(''):'<p>Nessun rimborso previsto.</p>')+'</div>';
+function donut(entries,left){
+ const slices=[...entries,['Disponibile',Math.max(0,left),'#309079']].filter(x=>x[1]>0);
+ const total=slices.reduce((n,x)=>n+x[1],0);let stop=0;
+ const colors=slices.map(([,value,color])=>{const start=stop;stop+=value/total*100;return color+' '+start+'% '+stop+'%'}).join(',');
+ const legend=slices.map(([label,value,color])=>'<div class="budget-key"><i style="background:'+color+'"></i><span>'+H(label)+'</span><b>'+money(value)+'</b></div>').join('');
+ return '<div class="budget-wheel"><div aria-hidden="true" class="budget-ring" style="background:'+(colors?'conic-gradient('+colors+')':'#e4e9ef')+'"><div>'+(left<0?'Sforamento':'Disponibile')+'<strong>'+money(Math.abs(left))+'</strong></div></div><div>'+legend+(left<0?'<p>Sforamento · <b>'+money(-left)+'</b></p>':'')+'</div></div>';
 }
+function budgetChart(v){return donut([['Cachet confermati',v.fees,'#445bb0'],['In trattativa',v.pending||0,'#dfa440'],['Rimborsi',v.refunds,'#c56833'],['Logistica',v.travel,'#9372bc'],['Attività e gestione',v.extras||0,'#397e92']],v.left)+'<strong>Rimborsi per area</strong>'+ (v.areas.length?v.areas.map(([area,n])=>'<div>'+H(area)+' · '+money(n)+'</div>').join(''):'<p>Nessun rimborso previsto.</p>')}
 function validDay(s){return typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s}
 function shiftDay(s,n){const dt=new Date(s+'T00:00:00Z');dt.setUTCDate(dt.getUTCDate()+n);return dt.toISOString().slice(0,10)}
 function fairWindow(d){if(!validDay(d.firstDay)||!validDay(d.lastDay)||d.lastDay<d.firstDay)return null;const weekday=s=>(new Date(s+'T00:00:00Z').getUTCDay()+6)%7;return [shiftDay(d.firstDay,-weekday(d.firstDay)),shiftDay(d.lastDay,13-weekday(d.lastDay))]}
@@ -689,7 +694,7 @@ if(tab==='Accrediti'){
  const states=['Da richiedere','Richiesto','Confermato','Consegnato'];
  body=states.map(state=>{const persons=d.guests.filter(g=>(g.passState||states[0])===state);return block(state+' · '+persons.length,persons.map(g=>row(g.name,[g.plusOf?'Accompagnatore di '+(d.guests.find(x=>x.id===g.plusOf)?.name||'ospite'):'Ospite',areaName(g.area),...(g.presence||[]).map(date)].join(' · '),edit()?button('Aggiorna accredito','pass-state',g.id):'')).join('')||no('Nessun nominativo.'))}).join('');
 }
-if(tab==='Budget e aree'){const balances=areaBudgets(d);body=block('Budget della fiera',row('Budget assegnato',money(d.budget),edit()?button('Modifica','budget'):'')+row('Da ripartire tra le aree',money(d.budget-sum(d.areas,'amount')))+row('Cachet confermati',money(sum(active().filter(g=>g.status==='Confermato'),'fee')))+row('Logistica prenotata da C3 · a carico della fiera',money(sum(d.trips,'cost')))+row('Preventivo rimborsi separato',money(active().reduce((s,g)=>s+totalRefund(g),0))))+block('Ripartizione per area',d.areas.map(a=>areaCard(a,balances.get(a.id))).join('')||no('Nessuna area inserita.'),edit()?button('+ Area','edit','areas:','primary'):'');const other=balances.get('');if(other.confirmed||other.pending||other.refunds||other.travel)body+=block('Costi senza area',row('Da attribuire','Cachet confermati '+money(other.confirmed/100)+' · Trattative '+money(other.pending/100)+' · Rimborsi '+money(other.refunds/100)+' · Logistica '+money(other.travel/100)));body+=row('Come viene calcolato il residuo','Per una trattativa usiamo l’offerta inserita. Se manca un’offerta positiva, usiamo il cachet richiesto. Le spese logistiche condivise sono ripartite in parti uguali tra gli ospiti associati.');}
+if(tab==='Budget e aree'){const balances=areaBudgets(d);body=block('Budget della fiera',row('Budget assegnato',money(d.budget),edit()?button('Modifica','budget'):'')+row('Da ripartire tra le aree',money(d.budget-sum(d.areas,'amount')))+row('Cachet confermati',money(sum(active().filter(g=>g.status==='Confermato'),'fee')))+row('Logistica prenotata da C3 · a carico della fiera',money(sum(d.trips,'cost')))+row('Preventivo rimborsi separato',money(active().reduce((s,g)=>s+totalRefund(g),0))))+block('Ripartizione per area',d.areas.map(a=>areaCard(a,balances.get(a.id))).join('')||no('Nessuna area inserita.'),edit()?button('+ Area','edit','areas:','primary'):'');const other=balances.get('');if(other.confirmed||other.pending||other.refunds||other.travel)body+=block('Costi senza area',row('Da attribuire','Cachet confermati '+money(other.confirmed/100)+' · Trattative '+money(other.pending/100)+' · Rimborsi '+money(other.refunds/100)+' · Logistica '+money(other.travel/100)));body+=row('Come viene calcolato il residuo','Contano solo i cachet confermati e quelli degli ospiti in stato In trattativa. Per una trattativa usiamo l’offerta inserita. Se manca un’offerta positiva, usiamo il cachet richiesto. Le spese logistiche condivise sono ripartite in parti uguali tra gli ospiti associati.');}
 if(tab==='Ospiti'){
  const options=[['','Tutte le aree'],...d.areas.map(a=>[a.id,a.name]),['unassigned','Senza area']];
  const saved=sessionStorage.getItem('c3.area.'+account.email+'.'+fair);
@@ -761,7 +766,7 @@ function reportRow(x){return x.heading?'<h3 style="border-bottom:2px solid #9ab5
 function docs(type,g){const mk=(title,rows)=>({title,rows}),r=(title,detail)=>({title,detail}),gs=active(),a=d.activities,t=d.trips;
 if(type==='refund')return refundDocument(gs);
 if(type==='kit')return guestReport(g);
-return [...programSections(),mk('Aree tematiche',d.areas.map(x=>r(x.name,gs.filter(g=>g.area===x.id).map(g=>g.name).join(', ')))),mk('Accrediti',gs.map(g=>r(g.name,[g.plusOf?'+1 di '+(gs.find(x=>x.id===g.plusOf)?.name||'ospite'):'Ospite',g.passState||'Da verificare',...(g.presence||[]).map(date)].join(' · ')))),mk('Ospiti',gs.map(g=>r(g.name,[areaName(g.area),...a.filter(x=>x.guests.includes(g.id)).map(x=>x.name)].join(' · ')))),mk('Preventivo economico',[...gs.filter(g=>!g.plusOf).map(g=>r(g.name+' · '+areaName(g.area),money(g.fee))),r('Totale cachet',money(sum(gs,'fee'))),...t.filter(x=>x.cost).map(x=>r(x.kind+' · '+x.name,money(x.cost))),r('Totale logistica',money(sum(t,'cost'))),...areaExtras(d).map(c=>r(c.areaName+' · '+c.name,c.kind+' · '+money(c.amount))),r('Totale proposta',money(sum(gs,'fee')+sum(t,'cost')+extraTotal(d)))]),mk('Condizioni',[r('Logistica','Prenotazioni a cura di C3 Agency. Costi a carico della fiera.'),r('Rimborsi spese','Oggetto di preventivo separato.')])]}
+return [...programSections(),mk('Aree tematiche',d.areas.map(x=>r(x.name,gs.filter(g=>g.area===x.id).map(g=>g.name).join(', ')))),mk('Accrediti',gs.map(g=>r(g.name,[g.plusOf?'+1 di '+(gs.find(x=>x.id===g.plusOf)?.name||'ospite'):'Ospite',g.passState||'Da verificare',...(g.presence||[]).map(date)].join(' · ')))),mk('Ospiti',gs.map(g=>r(g.name,[areaName(g.area),...a.filter(x=>x.guests.includes(g.id)).map(x=>x.name)].join(' · ')))),mk('Preventivo economico',[...gs.filter(g=>!g.plusOf&&['Confermato','In trattativa'].includes(g.status)).map(g=>r(g.name+' · '+areaName(g.area)+' · '+g.status,money(g.status==='Confermato'?g.fee:pendingFee(g)))),r('Totale cachet',money(gs.reduce((n,g)=>n+(g.status==='Confermato'&&!g.plusOf?Number(g.fee)||0:pendingFee(g)),0))),...t.filter(x=>x.cost).map(x=>r(x.kind+' · '+x.name,money(x.cost))),r('Totale logistica',money(sum(t,'cost'))),...areaExtras(d).map(c=>r(c.areaName+' · '+c.name,c.kind+' · '+money(c.amount))),r('Totale proposta',money(gs.reduce((n,g)=>n+(g.status==='Confermato'&&!g.plusOf?Number(g.fee)||0:pendingFee(g)),0)+sum(t,'cost')+extraTotal(d)))]),mk('Condizioni',[r('Logistica','Prenotazioni a cura di C3 Agency. Costi a carico della fiera.'),r('Rimborsi spese','Oggetto di preventivo separato.')])]}
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name.replace(/[\\/:*?"<>|]/g,'-');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 async function action(act,key){
 if(act==='admin-list'){
