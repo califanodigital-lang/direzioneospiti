@@ -340,19 +340,15 @@ async function startAccess() {
     document.querySelector('#logout').hidden = true;
     let invitation;
     if (activation) invitation = await api('/api/activate', 'POST', {token:activation, inspect:true});
-    root.innerHTML = '<section class="panel"><h1>'+ (invitation?'Attiva il tuo accesso':'Accedi a Direzione ospiti') +'</h1><form id="login">'+
-      (invitation?'<p>Inserisci questa chiave nella tua app Authenticator per '+H(invitation.email)+'.</p><p><code>'+H(invitation.secret)+'</code></p>':'<label>Email <input name="email" type="email" autocomplete="username" required></label>')+
-      '<label>'+ (invitation?'Scegli una password di almeno 12 caratteri':'Password') +' <input type="password" name="password" autocomplete="'+(invitation?'new-password':'current-password')+'" required></label><label>Codice Authenticator <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label><button class="primary">Continua</button><p role="alert"></p></form></section>';
-    root.querySelector('form').onsubmit = async event => {
-      event.preventDefault();
-      const login = event.currentTarget, values = Object.fromEntries(new FormData(login));
-      login.querySelector('button').disabled = true;
-      try {
-        await api(invitation?'/api/activate':'/api/login','POST',invitation?{...values,token:activation}:values);
-        await signedIn();
-      } catch(error) { login.querySelector('[role=alert]').textContent = error.message; }
-      finally { login.querySelector('button').disabled = false; }
-    };
+    root.innerHTML='<section class="panel"><h1>'+ (invitation?'Attiva il tuo accesso':'Accedi a Direzione ospiti')+'</h1><form id="login">'+(invitation?'<p>'+H(invitation.email)+'</p>':'<label>Email <input type="email" name="email" required autocomplete="username"></label>')+'<label>'+ (invitation?'Scegli una password di almeno 12 caratteri':'Password')+'<input type="password" name="password" required '+(invitation?'minlength="12" autocomplete="new-password"':'autocomplete="current-password"')+'></label>'+(invitation?'<p>Dopo aver scelto la password avrai un minuto per collegare Authenticator. Tieni pronta l’app.</p>':'<label>Codice Authenticator <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label><small>Al primo accesso puoi lasciare vuoto il codice per configurare l’app.</small>')+'<button class="primary">Continua</button><p role="alert"></p></form></section>';
+    root.querySelector('form').onsubmit=async ev=>{ev.preventDefault();const form=ev.currentTarget,btn=form.querySelector('button');btn.disabled=true;try{const values=Object.fromEntries(new FormData(form));const r=await api(invitation?'/api/activate':'/api/login','POST',invitation?{...values,token:activation}:values);if(r.challenge)setupFactor(r);else await signedIn()}catch(e){form.querySelector('[role=alert]').textContent=e.message}finally{btn.disabled=false}};
+  }
+  function setupFactor(r){
+    root.innerHTML='<section class="panel"><h1>Collega Authenticator</h1><p>Apri Authenticator, premi + e scegli di inserire una chiave manualmente. Usa '+H(r.email)+' come nome e seleziona un codice basato sul tempo.</p><code>'+H(r.secret)+'</code><p id="remaining"></p><form><label>Codice a 6 cifre<input name="code" required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"></label><button class="primary">Attiva e accedi</button><p role="alert"></p></form></section>';
+    const form=root.querySelector('form');let interval;
+    const tick=()=>{const left=Math.max(0,Math.ceil((Date.parse(r.expires)-Date.now())/1000));if(!left){clearInterval(interval);root.innerHTML='<section class="panel"><h1>Tempo scaduto</h1><p>Accedi con la password appena impostata per riprendere la configurazione.</p><a href="/">Torna al login</a></section>';return}root.querySelector('#remaining').textContent='Tempo disponibile: '+left+' secondi'};
+    interval=setInterval(tick,500);tick();
+    form.onsubmit=async ev=>{ev.preventDefault();const btn=form.querySelector('button');btn.disabled=true;try{await api('/api/enroll','POST',{challenge:r.challenge,code:form.elements.code.value});clearInterval(interval);await signedIn()}catch(e){form.querySelector('[role=alert]').textContent=e.message}finally{btn.disabled=false}};
   }
   document.querySelector('#logout').onclick = async () => {await api('/api/logout','POST');location.reload()};
   if (activation) return showLogin();
