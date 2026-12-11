@@ -38,6 +38,7 @@ export function project(d,g){
  if(g.kind==='admin')return d;
  const out={...blank(d.name),...pick(d,["firstDay","lastDay"])};
  if(g.kind==='guest'){const person=d.guests.find(x=>x.id===g.guest);if(!person)return out;
+ out.fairProgram=d.activities.map(a=>pick(a,['name','start','end']));
  const parent=person.plusOf?d.guests.find(x=>x.id===person.plusOf):null;
  const byDay=new Map();
  for(const source of parent?[person,parent]:[person])for(const p of source.days||[]){
@@ -45,11 +46,12 @@ export function project(d,g){
    if(!mine.length&&source.id!==person.id)continue;
    byDay.set(p.day,[...(byDay.get(p.day)||[]),...mine.map(n=>pick(n,['kind','route','from','to','time','tripId','vehicle','rooms']))]);
  }
- out.guests=[{...pick(person,['id','name','owner','files']),terms:(parent||person).terms,days:[...byDay].map(([day,items])=>({day,items}))}];
- out.activities=d.activities.filter(x=>x.guests.includes(person.id)).map(x=>({...pick(x,['id','name','stage','start','end','call','detail']),guestRoles:x.guestRoles?.[person.id]?{[person.id]:x.guestRoles[person.id]}:{},guests:[person.id]}));
+ out.guests=[{...pick(person,['id','name','owner','files','presence']),terms:(parent||person).terms,days:[...byDay].map(([day,items])=>({day,items}))}];
+ out.activities=d.activities.filter(x=>x.guests.includes(person.id)).map(x=>({...pick(x,['id','name','stage','start','end','call','detail','bring','handoff']),guestRoles:x.guestRoles?.[person.id]?{[person.id]:x.guestRoles[person.id]}:{},guests:[person.id]}));
  out.stages=d.stages.filter(s=>out.activities.some(a=>a.stage===s.id)).map(s=>pick(s,['id','name']));
  out.trips=d.trips.filter(t=>t.guests.includes(person.id)).map(x=>({...pick(x,['id','name','kind','start','end','from','to','detail','room','board','booking','hotelPhone','carrier','serviceNo']),guests:[person.id]}));return out}
  const has=s=>!!g.sections[s],budget=has('Budget e aree'),people=has('Ospiti'),agenda=has('Scalette'),travel=has('Logistica'),docs=has('Documenti');
+ if(people||docs)out.fairProgram=d.activities.map(a=>pick(a,['name','start','end']));
  if(budget)out.budget=d.budget;
  if(budget||people||docs||has('Accrediti'))out.areas=d.areas.map(x=>budget?x:pick(x,docs?['id','name','costs']:['id','name']));
  if(agenda||docs){out.stages=d.stages;out.activities=d.activities}else if(travel){out.activities=d.activities.map(x=>pick(x,['id','name','guests','call','start','end']))}
