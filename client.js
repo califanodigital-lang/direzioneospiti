@@ -710,9 +710,15 @@ function conflictAlert(issue){
  }}
  return '<div class="alert">'+H(message)+(actions?'<div class="actions">'+actions+'</div>':'')+'</div>';
 }
-function issues(){const list=[],a=d.activities,t=d.trips;const add=(message,...records)=>list.push({message,records});
-for(const [i,x] of a.entries()){if(!x.start||!x.stage)add('Da programmare · '+x.name);for(const y of a.slice(i+1)){if(!x.start||!y.start)continue;if(x.stage&&x.stage===y.stage&&d.stages.find(s=>s.id===x.stage)?.shared!=='Consenti attività parallele'&&x.start<y.end&&y.start<x.end)add('Sovrapposizione nel gruppo '+stageName(x.stage)+' · '+x.name+' / '+y.name,x,y);if(intersects(x.guests,y.guests)&&(x.call||x.start)<y.end&&(y.call||y.start)<x.end)add('Ospite impegnato · '+x.name+' / '+y.name,x,y)}
-for(const y of t.filter(r=>r.kind!=='Hotel'&&r.start&&x.start&&intersects(x.guests,r.guests)))if(y.start<x.end&&(y.end||y.start)>=(x.call||x.start))add('Logistica e attività · '+x.name+' / '+y.name,x,y)}
+function issues(){const list=[],a=d.activities,t=d.trips;const add=(message,...records)=>list.push({category:'other',message,records});
+function conflict(category,x,y){
+ const place=r=>a.includes(r)?stageName(r.stage):[r.from,r.to].filter(Boolean).join(' → ')||r.kind;
+ const describe=r=>r.name+' · '+place(r)+' · '+date(category==='guest'?(r.call||r.start):r.start)+(r.end?' – '+(r.end.slice(0,10)===r.start.slice(0,10)?r.end.slice(11,16):date(r.end)):'');
+ const who=category==='guest'?names(x.guests.filter(id=>y.guests.includes(id)))+' · ':'';
+ list.push({category,message:who+describe(x)+' / '+describe(y),records:[x,y]});
+}
+for(const [i,x] of a.entries()){if(!x.start||!x.stage)add('Da programmare · '+x.name);for(const y of a.slice(i+1)){if(!x.start||!y.start)continue;if(x.stage&&x.stage===y.stage&&d.stages.find(s=>s.id===x.stage)?.shared!=='Consenti attività parallele'&&x.start<y.end&&y.start<x.end)conflict('stage',x,y);if(intersects(x.guests,y.guests)&&(x.call||x.start)<y.end&&(y.call||y.start)<x.end)conflict('guest',x,y)}
+for(const y of t.filter(r=>r.kind!=='Hotel'&&r.start&&x.start&&intersects(x.guests,r.guests)))if(y.start<x.end&&(y.end||y.start)>=(x.call||x.start))conflict('guest',x,y)}
 const norm=s=>(s||'').trim().toLocaleLowerCase('it');const coincidences=edit()?shuttleMatches(shuttleInputs()):[];
 for(const group of coincidences)add('Navetta da coordinare · '+group[0].from+' → '+group[0].to+' · '+date(group[0].start)+' · Apri Logistica');
 const trains=t.filter(x=>x.kind==='Treno');
@@ -722,7 +728,7 @@ for(const [i,x] of trains.entries())for(const y of trains.slice(i+1)){
  if(x[place]&&norm(x[place])===norm(y[place])&&x[time]&&y[time]&&Math.abs(new Date(x[time])-new Date(y[time]))<=45*60000)add('Valuta '+desc+' per '+names([...x.guests,...y.guests])+' · '+x[place]+' · '+date(x[time])+' / '+date(y[time]));
  }}
 const journeys=t.filter(x=>x.kind!=='Hotel'&&x.start&&x.end);
-for(const [i,x] of journeys.entries())for(const y of journeys.slice(i+1))if(intersects(x.guests,y.guests)&&x.start<y.end&&y.start<x.end)add('Sovrapposizione logistica · '+x.name+' / '+y.name,x,y);
+for(const [i,x] of journeys.entries())for(const y of journeys.slice(i+1))if(intersects(x.guests,y.guests)&&x.start<y.end&&y.start<x.end)conflict('guest',x,y);
 const today=new Date().toLocaleDateString('sv-SE');for(const g of active())if(g.next&&g.next<=today&&g.status!=='Confermato')add('Da ricontattare · '+g.name+' · '+date(g.next));return list}
 const tabs=['Quadro operativo','Budget e aree','Ospiti','Accrediti','Scalette','Logistica','Documenti','Appunti','Accessi'];
 function row(title,detail,buttons=''){return '<div class="row"><div><strong>'+H(title)+'</strong><p>'+H(detail)+'</p></div><div class="actions">'+buttons+'</div></div>'}
@@ -730,7 +736,7 @@ function block(title,content,actions=''){return '<div class="bar"><h2>'+H(title)
 const no=s=>'<div class="empty">'+H(s)+'</div>';
 function section(k,title,detail,records=d[k]){return block(title,records.map(x=>row(x.name,detail(x),(edit()?button('Modifica','edit',k+':'+x.id):'')+(k==='guests'&&edit()?(!x.plusOf?button('Aggiungi +1','plus',x.id):'')+button('Scheda ospite e accompagnatori','days',x.id)+button('Kit ospite','kit',x.id):''))).join('')||no('Nessuna voce inserita.'),edit()?button('+ '+labels[k],'edit',k+':','primary'):'')}
 function render(){if(role==='guest'){rememberPage({fair});root.innerHTML='<div class="hero"><div class="eyebrow">Il mio itinerario</div><h1>'+H(d.name)+'</h1></div>'+d.guests.map(g=>block(g.name,docs('kit',g).map(s=>block(s.title,s.rows.map(reportRow).join(''))).join(''),button('Scarica kit personale','kit',g.id,'primary'))).join('');return}const allowed=role==='admin'?tabs:tabs.filter(t=>Object.hasOwn(permissions,t));if(!allowed.includes(tab))tab=allowed[0];rememberPage({fair,tab});let body='';
-if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Persone in elenco · '+(d.guests.length-d.guests.filter(g=>g.plusOf).length)+' ospiti + '+d.guests.filter(g=>g.plusOf).length+' accompagnatori'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+block('Da risolvere',msgs.map(conflictAlert).join('')||no('Nessuna segnalazione sulle voci inserite.'),edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}
+if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Persone in elenco · '+(d.guests.length-d.guests.filter(g=>g.plusOf).length)+' ospiti + '+d.guests.filter(g=>g.plusOf).length+' accompagnatori'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+[['stage','Sovrapposizioni di palco o gruppo'],['guest','Impegni contemporanei dello stesso ospite'],['other','Altre segnalazioni']].map(([category,title])=>{const group=msgs.filter(x=>x.category===category);return block(title+' · '+group.length,group.map(conflictAlert).join('')||no('Nessuna segnalazione.'),category==='other'&&edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}).join('')}
 if(tab==='Quadro operativo'&&role==='admin')body+=block('Situazione del budget',budgetChart(financials(d)));
 if(tab==='Accrediti'){
  const states=['Da richiedere','Richiesto','Confermato','Consegnato'];
