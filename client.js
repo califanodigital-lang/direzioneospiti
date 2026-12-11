@@ -681,9 +681,9 @@ const active=()=>d.guests.filter(g=>g.status!=='Rinunciato'),sum=(a,k)=>a.reduce
 const intersects=(a,b)=>a.some(x=>b.includes(x));
 function conflictType(item){return d.activities.includes(item)?'activities':'trips'}
 function canFix(item){return role==='admin'||permissions[conflictType(item)==='activities'?'Scalette':'Logistica']==='write'}
-function shiftOption(item,other){
+function shiftOption(item,other,category){
  if(conflictType(item)!=='activities'||!canFix(item)||!item.start||!item.end||!other.end)return null;
- const ms=v=>Date.parse(v+'Z'), anchor=item.call||item.start;
+ const ms=v=>Date.parse(v+'Z'), anchor=category==='stage'?item.start:(item.call||item.start);
  // Start after the other engagement. Allow one minute after a transfer arrival.
  const delay=ms(other.end)-ms(anchor)+(conflictType(other)==='trips'?60000:0);
  if(!Number.isFinite(delay)||delay<=0)return null;
@@ -705,8 +705,8 @@ function conflictAlert(issue){
  const {message,records}=issue;
  let actions=records.filter(canFix).map(x=>button('Modifica '+x.name,'edit',conflictType(x)+':'+x.id)).join('');
  if(records.length===2){for(const [item,other] of [[records[1],records[0]],[records[0],records[1]]]){
-  const option=shiftOption(item,other);if(!option)continue;
-  actions=button('Sposta '+item.name+' · '+option.start.slice(11)+'–'+option.end.slice(11)+(option.call?' (arrivo '+option.call.slice(11)+')':''),'fix-overlap',[item.id,conflictType(other),other.id,option.start].join('|'),'primary')+actions;break;
+  const option=shiftOption(item,other,issue.category);if(!option)continue;
+  actions=button('Sposta '+item.name+' · '+option.start.slice(11)+'–'+option.end.slice(11)+(issue.category==='guest'&&option.call?' (arrivo '+option.call.slice(11)+')':''),'fix-overlap',[item.id,conflictType(other),other.id,option.start,issue.category].join('|'),'primary')+actions;break;
  }}
  return '<div class="alert">'+H(message)+(actions?'<div class="actions">'+actions+'</div>':'')+'</div>';
 }
@@ -736,7 +736,7 @@ function block(title,content,actions=''){return '<div class="bar"><h2>'+H(title)
 const no=s=>'<div class="empty">'+H(s)+'</div>';
 function section(k,title,detail,records=d[k]){return block(title,records.map(x=>row(x.name,detail(x),(edit()?button('Modifica','edit',k+':'+x.id):'')+(k==='guests'&&edit()?(!x.plusOf?button('Aggiungi +1','plus',x.id):'')+button('Scheda ospite e accompagnatori','days',x.id)+button('Kit ospite','kit',x.id):''))).join('')||no('Nessuna voce inserita.'),edit()?button('+ '+labels[k],'edit',k+':','primary'):'')}
 function render(){if(role==='guest'){rememberPage({fair});root.innerHTML='<div class="hero"><div class="eyebrow">Il mio itinerario</div><h1>'+H(d.name)+'</h1></div>'+d.guests.map(g=>block(g.name,docs('kit',g).map(s=>block(s.title,s.rows.map(reportRow).join(''))).join(''),button('Scarica kit personale','kit',g.id,'primary'))).join('');return}const allowed=role==='admin'?tabs:tabs.filter(t=>Object.hasOwn(permissions,t));if(!allowed.includes(tab))tab=allowed[0];rememberPage({fair,tab});let body='';
-if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Persone in elenco · '+(d.guests.length-d.guests.filter(g=>g.plusOf).length)+' ospiti + '+d.guests.filter(g=>g.plusOf).length+' accompagnatori'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+[['stage','Sovrapposizioni di palco o gruppo'],['guest','Impegni contemporanei dello stesso ospite'],['other','Altre segnalazioni']].map(([category,title])=>{const group=msgs.filter(x=>x.category===category);return block(title+' · '+group.length,group.map(conflictAlert).join('')||no('Nessuna segnalazione.'),category==='other'&&edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}).join('')}
+if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Persone in elenco · '+(d.guests.length-d.guests.filter(g=>g.plusOf).length)+' ospiti + '+d.guests.filter(g=>g.plusOf).length+' accompagnatori'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+[['stage','Sovrapposizioni di palco o gruppo (inizio–fine attività)'],['guest','Impegni contemporanei dello stesso ospite'],['other','Altre segnalazioni']].map(([category,title])=>{const group=msgs.filter(x=>x.category===category);return block(title+' · '+group.length,group.map(conflictAlert).join('')||no('Nessuna segnalazione.'),category==='other'&&edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}).join('')}
 if(tab==='Quadro operativo'&&role==='admin')body+=block('Situazione del budget',budgetChart(financials(d)));
 if(tab==='Accrediti'){
  const states=['Da richiedere','Richiesto','Confermato','Consegnato'];
@@ -826,8 +826,8 @@ return [...programSections(),mk('Aree tematiche',d.areas.map(x=>r(x.name,gs.filt
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name.replace(/[\\/:*?"<>|]/g,'-');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 async function action(act,key){
  if(act==='fix-overlap'){
- const [id,type,otherId,start]=key.split('|'),item=d.activities.find(a=>a.id===id),other=d[type]?.find(a=>a.id===otherId);
- const option=item&&other&&shiftOption(item,other);
+ const [id,type,otherId,start,category]=key.split('|'),item=d.activities.find(a=>a.id===id),other=d[type]?.find(a=>a.id===otherId);
+ const option=item&&other&&shiftOption(item,other,category);
  if(!option||option.start!==start)throw Error('Gli orari sono cambiati. Riapri il quadro operativo.');
  const next=structuredClone(d);next.activities[next.activities.findIndex(a=>a.id===id)]=option;
  // A simultaneous change to another booking requires rechecking availability.
