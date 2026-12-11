@@ -1,3 +1,14 @@
+function checkActivityDates(activity,previous,fair){
+ const fields=['call','start','end'];
+ if(previous&&fields.every(k=>(activity[k]||'')===(previous[k]||'')))return '';
+ const times=fields.map(k=>activity[k]).filter(Boolean);
+ if(!times.length)return '';
+ if(!validDay(fair.firstDay)||!validDay(fair.lastDay))return 'Imposta prima le date della fiera in Budget e aree.';
+ for(const time of times){
+  if(typeof time!=='string'||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?:\:[0-5]\d(?:\.\d+)?)?$/.test(time)||!validDay(time.slice(0,10))||time.slice(0,10)<fair.firstDay||time.slice(0,10)>fair.lastDay)return 'Convocazione, inizio e fine devono rientrare nei giorni della fiera: '+fair.firstDay.split('-').reverse().join('/')+' – '+fair.lastDay.split('-').reverse().join('/')+'.';
+ }
+ return '';
+}
 function pendingFee(g){return !g.plusOf&&g.status==='In trattativa'?(Number(g.fee)||Number(g.ask)||0):0}
 function areaExtras(d){return d.areas.flatMap(area=>(area.costs||[]).map(cost=>({...cost,areaName:area.name})))}
 function extraTotal(d){return areaExtras(d).reduce((n,c)=>n+Math.round(100*c.amount),0)/100}
@@ -654,7 +665,7 @@ else if(x.type==='textarea')el='<textarea'+attrs+'>'+H(v)+'</textarea>';
 else el='<input'+attrs+' type="'+x.type+'" '+(x.type==='number'?'min="0" step="0.01"':x.type==='file'?'accept="application/pdf"':'')+' value="'+H(v)+'">';
 return '<label>'+H(x.label)+el+'</label>'}).join('')+'<div id="msg" role="alert"></div><div class="actions"><button type="submit" class="primary">Salva</button><button type="button" id="cancel">Annulla</button></div>';
 activatePickers();$('#cancel').onclick=()=>modal.close();form.onsubmit=async ev=>{ev.preventDefault();const btn=form.querySelector('[type=submit]');btn.disabled=true;const values={};for(const x of fs){const el=form.elements[x.key];values[x.key]=x.type==='multi'?new FormData(form).getAll(x.key):x.type==='file'?el.files[0]:x.type==='number'?Number(el.value):el.value.trim()}try{await submit(values);modal.close()}catch(e){$('#msg').textContent=e.message}finally{btn.disabled=false}};modal.showModal()}
-function editRow(k,id,defaults={}){const old=d[k].find(r=>r.id===id)||defaults;if(k==='guests'&&!id&&!fairWindow(d))throw Error('Prima di inserire un ospite, imposta le date in Budget e aree → Modifica.');openForm(k==='trips'?(old.kind==='Hotel'?'Prenotazione hotel':old.kind==='Pasto'?'Pasto':'Spostamento'):labels[k],k==='trips'?logisticsFields(old.kind):k==='guests'?[...fields(k).filter(x=>!old.plusOf||!['fee','ask','terms'].includes(x.key)),...(old.actual?[f('actual','Rimborso riconosciuto precedente (€)','number')]:[]),f('passState','Accredito','select',{options:options(['Da richiedere','Richiesto','Confermato','Consegnato'])})]:fields(k),old,async v=>{if(v.start&&v.end&&v.end<=v.start)throw Error('La fine deve seguire l’inizio.');if(k==='activities'&&(!!v.start!==!!v.end||v.call&&v.start&&v.call>v.start))throw Error('Verifica inizio, fine e convocazione.');
+function editRow(k,id,defaults={}){const old=d[k].find(r=>r.id===id)||defaults;if(k==='guests'&&!id&&!fairWindow(d))throw Error('Prima di inserire un ospite, imposta le date in Budget e aree → Modifica.');openForm(k==='trips'?(old.kind==='Hotel'?'Prenotazione hotel':old.kind==='Pasto'?'Pasto':'Spostamento'):labels[k],k==='trips'?logisticsFields(old.kind):k==='guests'?[...fields(k).filter(x=>!old.plusOf||!['fee','ask','terms'].includes(x.key)),...(old.actual?[f('actual','Rimborso riconosciuto precedente (€)','number')]:[]),f('passState','Accredito','select',{options:options(['Da richiedere','Richiesto','Confermato','Consegnato'])})]:fields(k),old,async v=>{if(v.start&&v.end&&v.end<=v.start)throw Error('La fine deve seguire l’inizio.');if(k==='activities'){const message=checkActivityDates(v,old,d);if(message)throw Error(message)}if(k==='activities'&&(!!v.start!==!!v.end||v.call&&v.start&&v.call>v.start))throw Error('Verifica inizio, fine e convocazione.');
 if(k==='trips'&&v.capacity&&v.capacity<v.guests.length&&v.kind==='Transfer')throw Error('I passeggeri superano i posti del mezzo.');
 if(k==='activities'){v.guestRoles=Object.fromEntries([...form.querySelectorAll('[data-role-for]')].filter(el=>v.guests.includes(el.dataset.roleFor)&&el.value.trim()).map(el=>[el.dataset.roleFor,el.value.trim()]))}
 const next=structuredClone(d),rec={...old,...v,id:old.id||crypto.randomUUID()};delete rec.upload;
@@ -668,6 +679,14 @@ if(k==='guests'&&fairWindow(d)){
  }}
 if(v.upload){const file=await api(apiPath()+'/files','POST',v.upload);rec.files=[...(old.files||[]),{id:file.id,name:v.upload.name}]}
 if(old.id)next[k][next[k].findIndex(x=>x.id===id)]=rec;else next[k].push(rec);await save(next);if(['activities','trips'].includes(k)&&rec.guests?.length>1)sessionStorage.setItem('c3.group.'+account.email+'.'+fair,JSON.stringify(rec.guests));if(k==='guests'&&rec.plusOf)dayOverview(rec)});
+if(k==='activities'&&validDay(d.firstDay)&&validDay(d.lastDay)){
+ const hint=document.createElement('small');hint.textContent='Giorni di fiera · '+date(d.firstDay).trim()+' – '+date(d.lastDay).trim();
+ form.elements.call.closest('label').before(hint);
+ for(const key of ['call','start','end']){
+ const input=form.elements[key],day=old[key]?.slice(0,10);
+ if(!day||(day>=d.firstDay&&day<=d.lastDay)){input.min=d.firstDay+'T00:00';input.max=d.lastDay+'T23:59:59.999'}
+ }
+}
 if(k==='activities'||k==='trips')configureSharedGuests(k,old);
 if(k==='guests'&&fairWindow(d)){
  const range=fairWindow(d),dates=[];for(let day=d.firstDay;day<=d.lastDay;day=shiftDay(day,1))dates.push(day);
