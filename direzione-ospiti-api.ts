@@ -1,3 +1,14 @@
+function checkActivityDates(activity,previous,fair){
+ const fields=['call','start','end'];
+ if(previous&&fields.every(k=>(activity[k]||'')===(previous[k]||'')))return '';
+ const times=fields.map(k=>activity[k]).filter(Boolean);
+ if(!times.length)return '';
+ if(!validDay(fair.firstDay)||!validDay(fair.lastDay))return 'Imposta prima le date della fiera in Budget e aree.';
+ for(const time of times){
+  if(typeof time!=='string'||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?:\:[0-5]\d(?:\.\d+)?)?$/.test(time)||!validDay(time.slice(0,10))||time.slice(0,10)<fair.firstDay||time.slice(0,10)>fair.lastDay)return 'Convocazione, inizio e fine devono rientrare nei giorni della fiera: '+fair.firstDay.split('-').reverse().join('/')+' – '+fair.lastDay.split('-').reverse().join('/')+'.';
+ }
+ return '';
+}
 function removeCompanion(data,person){
  const guests=data.guests.filter(g=>g.id!==person);
  for(const g of guests)for(const p of g.days||[]){
@@ -238,6 +249,8 @@ Deno.serve(async req=>{
 });
 
 function validateSchedule(old,next){
+ const previousActivities=new Map(old.activities.map(a=>[a.id,a]));
+ for(const activity of next.activities){const message=checkActivityDates(activity,previousActivities.get(activity.id),next);if(message)err(400,message)}
  const range=fairWindow(next);
  if((next.firstDay||next.lastDay)&&!range)err(400,'Controlla le date della fiera.');
  function expenseDate(value,prior){if(!value||value===prior)return;const day=value.slice(0,10);if(!range||!validDay(day)||day<range[0]||day>range[1])err(400,range?'Le spese devono cadere tra '+range.join(' e '):'Imposta prima le date della fiera in Budget e aree.')}
