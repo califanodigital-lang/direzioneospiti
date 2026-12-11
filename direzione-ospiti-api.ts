@@ -119,7 +119,7 @@ async function limit(key,max){const [r]=await db`insert into direzione_ospiti.at
 async function session(sql,email){const raw=random();await sql`insert into direzione_ospiti.sessions values(${hash(raw)},${email},now()+interval '8 hours')`;return {session:raw}}
 async function bounded(req,max){const reader=req.body?.getReader();if(!reader)return new Uint8Array();let chunks=[],size=0;for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();err(413,'File troppo grande')}chunks.push(value)}return Buffer.concat(chunks,size)}
 async function enroll(sql,email){
- const challenge=random(), secret=newSecret(), until=new Date(Date.now()+60000);
+ const challenge=random(), secret=newSecret(), until=new Date(Date.now()+5*60*1000);
  const rows=await sql`update direzione_ospiti.activations set enrollment_digest=${hash(challenge)},enrollment_until=${until},totp_secret_ciphertext=case when length(totp_secret_ciphertext)=0 then ${seal(secret)} else totp_secret_ciphertext end where email=${email} returning totp_secret_ciphertext`;
  if(!rows.length)err(403,'Richiedi un nuovo invito');
  return {challenge,email,secret:unseal(rows[0].totp_secret_ciphertext),expires:until.toISOString()};
