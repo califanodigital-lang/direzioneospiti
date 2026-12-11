@@ -132,10 +132,10 @@ function fairWindow(d){if(!validDay(d.firstDay)||!validDay(d.lastDay)||d.lastDay
     text(page, "C3 AGENCY   /   " + abbreviated(title.toUpperCase(), 560, 9, true), L+34,39,9,true,blue);
     box(page,L,53,R-L,1,rule);
   }
-  function footer(page, index, pages) {
+  function footer(page, index, pages,personal=false) {
     box(page,L,541,R-L,1,rule);
-    text(page,"INDICE",L,562,9,true,blue);
-    link(page,L-4,546,60,24,pages[1]);
+    text(page,personal?"AGENDA":"INDICE",L,562,9,true,blue);
+    link(page,L-4,546,60,24,pages[personal?0:1]);
     if (index>0) {
       text(page,"Precedente",L+83,562,9,false,muted);
       link(page,L+78,546,71,24,pages[index-1]);
@@ -230,10 +230,15 @@ function fairWindow(d){if(!validDay(d.firstDay)||!validDay(d.lastDay)||d.lastDay
     append("trailer\n<< /Size "+objects.length+" /Root "+root+" 0 R /Info "+info+" 0 R >>\nstartxref\n"+xref+"\n%%EOF");
     return new Blob(chunks,{type:"application/pdf"});
   }
-  globalThis.makePdf=async function makePdf(title,subtitle,sections) {
+  globalThis.makePdf=async function makePdf(title,subtitle,sections,personal=false) {
     const docTitle=String(title||"Direzione ospiti");
     const data=sections.map(s=>({title:String(s.title||"Dettagli"),rows:Array.isArray(s.rows)?s.rows:[]}));
     const logo=await getLogo();
+    if(personal){
+      const pages=data.flatMap((section,i)=>sectionPages(section,i+1,docTitle+' · '+subtitle));
+      pages.forEach((p,i)=>footer(p,i,pages,true));
+      return buildFile(pages,logo,docTitle);
+    }
     const cover=pageFactory(), logoW=175, logoH=logo.h/logo.w*logoW;
     cover.ops.push("q "+logoW+" 0 0 "+logoH+" "+(L-19)+" "+(H-25-logoH)+" cm /Logo Do Q");
     box(cover,L,148,38,5,gold);
@@ -637,7 +642,7 @@ return ({
 areas:[f('name','Nome area','text',{required:true}),f('amount','Budget assegnato (€)','number')],
 stages:[f('name','Nome del gruppo di scaletta','text',{required:true}),f('shared','Attività contemporanee nel gruppo','select',{options:options(['Segnala le sovrapposizioni','Consenti attività parallele'])})],
 guests:[f('name','Nome ospite','text',{required:true}),f('area','Area','select',{options:areas}),f('status','Trattativa','select',{options:options(['Da contattare','Contattato','In trattativa','Confermato','Rinunciato'])}),f('owner','Referente C3'),f('contact','Contatto ospite o manager'),f('next','Ricontattare il','date'),f('ask','Cachet richiesto (€)','number'),f('fee','Offerta / cachet concordato (€)','number'),f('refundState','Stato rimborso','select',{options:options(['Previsto','Da liquidare','Liquidato'])}),f('terms','Condizioni rimborso per l’ospite','textarea'),f('notes','Appunti interni','textarea'),f('upload','Aggiungi biglietto o voucher personale (PDF)','file')],
-activities:[f('name','Attività concordata','text',{required:true}),f('guests','Ospiti coinvolti','multi',{options:guests}),f('stage','Gruppo di scaletta','select',{options:stages}),f('call','Convocazione','datetime-local'),f('start','Inizio','datetime-local'),f('end','Fine','datetime-local'),f('detail','Indicazioni per gli ospiti','textarea')],
+activities:[f('name','Attività concordata','text',{required:true}),f('guests','Ospiti coinvolti','multi',{options:guests}),f('stage','Gruppo di scaletta','select',{options:stages}),f('call','Convocazione','datetime-local'),f('start','Inizio','datetime-local'),f('end','Fine','datetime-local'),f('bring','Cosa deve portare l’ospite'),f('handoff','A chi consegnarlo (nome o punto di consegna)'),f('detail','Indicazioni per gli ospiti','textarea')],
 notes:[f('name','Titolo','text',{required:true}),f('detail','Appunto interno','textarea',{required:true})]
 })[k]}
 const areaName=id=>d.areas.find(x=>x.id===id)?.name||'Area da assegnare',stageName=id=>d.stages.find(x=>x.id===id)?.name||'Gruppo da assegnare',names=ids=>(ids||[]).map(id=>d.guests.find(x=>x.id===id)?.name).filter(Boolean).join(', ');
@@ -674,9 +679,40 @@ if(k==='guests'&&fairWindow(d)){
 const labels={areas:'Area',stages:'Gruppo di scaletta',guests:'Ospite e trattativa',activities:'Attività',trips:'Servizio logistico',notes:'Appunto'};
 const active=()=>d.guests.filter(g=>g.status!=='Rinunciato'),sum=(a,k)=>a.reduce((n,x)=>n+(Number(x[k])||0),0);
 const intersects=(a,b)=>a.some(x=>b.includes(x));
-function issues(){const list=[],a=d.activities,t=d.trips;const add=(s)=>list.push(s);
-for(const [i,x] of a.entries()){if(!x.start||!x.stage)add('Da programmare · '+x.name);for(const y of a.slice(i+1)){if(!x.start||!y.start)continue;if(x.stage&&x.stage===y.stage&&d.stages.find(s=>s.id===x.stage)?.shared!=='Consenti attività parallele'&&x.start<y.end&&y.start<x.end)add('Sovrapposizione nel gruppo '+stageName(x.stage)+' · '+x.name+' / '+y.name);if(intersects(x.guests,y.guests)&&(x.call||x.start)<y.end&&(y.call||y.start)<x.end)add('Ospite impegnato · '+x.name+' / '+y.name)}
-for(const y of t.filter(r=>r.kind!=='Hotel'&&r.start&&x.start&&intersects(x.guests,r.guests)))if(y.start<x.end&&(y.end||y.start)>=(x.call||x.start))add('Logistica e attività · '+x.name+' / '+y.name)}
+function conflictType(item){return d.activities.includes(item)?'activities':'trips'}
+function canFix(item){return role==='admin'||permissions[conflictType(item)==='activities'?'Scalette':'Logistica']==='write'}
+function shiftOption(item,other){
+ if(conflictType(item)!=='activities'||!canFix(item)||!item.start||!item.end||!other.end)return null;
+ const ms=v=>Date.parse(v+'Z'), anchor=item.call||item.start;
+ // Start after the other engagement. Allow one minute after a transfer arrival.
+ const delay=ms(other.end)-ms(anchor)+(conflictType(other)==='trips'?60000:0);
+ if(!Number.isFinite(delay)||delay<=0)return null;
+ const update={...item};
+ for(const k of ['call','start','end'])if(item[k]){
+  if(!Number.isFinite(ms(item[k])))return null;
+  update[k]=new Date(ms(item[k])+delay).toISOString().slice(0,16);
+  if(update[k].slice(0,10)!==item[k].slice(0,10))return null;
+ }
+ const arrival=update.call||update.start;
+ for(const a of d.activities){if(a.id===item.id)continue;
+  if(intersects(a.guests,update.guests)&&arrival<a.end&&(a.call||a.start)<update.end)return null;
+  if(update.stage&&update.stage===a.stage&&d.stages.find(s=>s.id===a.stage)?.shared!=='Consenti attività parallele'&&update.start<a.end&&a.start<update.end)return null;
+ }
+ if(d.trips.some(t=>t.kind!=='Hotel'&&intersects(t.guests,update.guests)&&t.start<update.end&&(t.end||t.start)>=arrival))return null;
+ return update;
+}
+function conflictAlert(issue){
+ const {message,records}=issue;
+ let actions=records.filter(canFix).map(x=>button('Modifica '+x.name,'edit',conflictType(x)+':'+x.id)).join('');
+ if(records.length===2){for(const [item,other] of [[records[1],records[0]],[records[0],records[1]]]){
+  const option=shiftOption(item,other);if(!option)continue;
+  actions=button('Sposta '+item.name+' · '+option.start.slice(11)+'–'+option.end.slice(11)+(option.call?' (arrivo '+option.call.slice(11)+')':''),'fix-overlap',[item.id,conflictType(other),other.id,option.start].join('|'),'primary')+actions;break;
+ }}
+ return '<div class="alert">'+H(message)+(actions?'<div class="actions">'+actions+'</div>':'')+'</div>';
+}
+function issues(){const list=[],a=d.activities,t=d.trips;const add=(message,...records)=>list.push({message,records});
+for(const [i,x] of a.entries()){if(!x.start||!x.stage)add('Da programmare · '+x.name);for(const y of a.slice(i+1)){if(!x.start||!y.start)continue;if(x.stage&&x.stage===y.stage&&d.stages.find(s=>s.id===x.stage)?.shared!=='Consenti attività parallele'&&x.start<y.end&&y.start<x.end)add('Sovrapposizione nel gruppo '+stageName(x.stage)+' · '+x.name+' / '+y.name,x,y);if(intersects(x.guests,y.guests)&&(x.call||x.start)<y.end&&(y.call||y.start)<x.end)add('Ospite impegnato · '+x.name+' / '+y.name,x,y)}
+for(const y of t.filter(r=>r.kind!=='Hotel'&&r.start&&x.start&&intersects(x.guests,r.guests)))if(y.start<x.end&&(y.end||y.start)>=(x.call||x.start))add('Logistica e attività · '+x.name+' / '+y.name,x,y)}
 const norm=s=>(s||'').trim().toLocaleLowerCase('it');const coincidences=edit()?shuttleMatches(shuttleInputs()):[];
 for(const group of coincidences)add('Navetta da coordinare · '+group[0].from+' → '+group[0].to+' · '+date(group[0].start)+' · Apri Logistica');
 const trains=t.filter(x=>x.kind==='Treno');
@@ -686,7 +722,7 @@ for(const [i,x] of trains.entries())for(const y of trains.slice(i+1)){
  if(x[place]&&norm(x[place])===norm(y[place])&&x[time]&&y[time]&&Math.abs(new Date(x[time])-new Date(y[time]))<=45*60000)add('Valuta '+desc+' per '+names([...x.guests,...y.guests])+' · '+x[place]+' · '+date(x[time])+' / '+date(y[time]));
  }}
 const journeys=t.filter(x=>x.kind!=='Hotel'&&x.start&&x.end);
-for(const [i,x] of journeys.entries())for(const y of journeys.slice(i+1))if(intersects(x.guests,y.guests)&&x.start<y.end&&y.start<x.end)add('Sovrapposizione logistica · '+x.name+' / '+y.name);
+for(const [i,x] of journeys.entries())for(const y of journeys.slice(i+1))if(intersects(x.guests,y.guests)&&x.start<y.end&&y.start<x.end)add('Sovrapposizione logistica · '+x.name+' / '+y.name,x,y);
 const today=new Date().toLocaleDateString('sv-SE');for(const g of active())if(g.next&&g.next<=today&&g.status!=='Confermato')add('Da ricontattare · '+g.name+' · '+date(g.next));return list}
 const tabs=['Quadro operativo','Budget e aree','Ospiti','Accrediti','Scalette','Logistica','Documenti','Appunti','Accessi'];
 function row(title,detail,buttons=''){return '<div class="row"><div><strong>'+H(title)+'</strong><p>'+H(detail)+'</p></div><div class="actions">'+buttons+'</div></div>'}
@@ -694,7 +730,7 @@ function block(title,content,actions=''){return '<div class="bar"><h2>'+H(title)
 const no=s=>'<div class="empty">'+H(s)+'</div>';
 function section(k,title,detail,records=d[k]){return block(title,records.map(x=>row(x.name,detail(x),(edit()?button('Modifica','edit',k+':'+x.id):'')+(k==='guests'&&edit()?(!x.plusOf?button('Aggiungi +1','plus',x.id):'')+button('Scheda ospite e accompagnatori','days',x.id)+button('Kit ospite','kit',x.id):''))).join('')||no('Nessuna voce inserita.'),edit()?button('+ '+labels[k],'edit',k+':','primary'):'')}
 function render(){if(role==='guest'){rememberPage({fair});root.innerHTML='<div class="hero"><div class="eyebrow">Il mio itinerario</div><h1>'+H(d.name)+'</h1></div>'+d.guests.map(g=>block(g.name,docs('kit',g).map(s=>block(s.title,s.rows.map(reportRow).join(''))).join(''),button('Scarica kit personale','kit',g.id,'primary'))).join('');return}const allowed=role==='admin'?tabs:tabs.filter(t=>Object.hasOwn(permissions,t));if(!allowed.includes(tab))tab=allowed[0];rememberPage({fair,tab});let body='';
-if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Persone in elenco · '+(d.guests.length-d.guests.filter(g=>g.plusOf).length)+' ospiti + '+d.guests.filter(g=>g.plusOf).length+' accompagnatori'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+block('Da risolvere',msgs.map(x=>'<div class="alert">'+H(x)+'</div>').join('')||no('Nessuna segnalazione sulle voci inserite.'),edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}
+if(tab==='Quadro operativo'){const msgs=issues();body='<div class="cards">'+[[d.guests.length,'Persone in elenco · '+(d.guests.length-d.guests.filter(g=>g.plusOf).length)+' ospiti + '+d.guests.filter(g=>g.plusOf).length+' accompagnatori'],[d.activities.length,'Attività concordate'],[d.stages.length,'Gruppi di scaletta'],[msgs.length,'Segnalazioni']].map(([n,s])=>'<div class="card"><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div>'+block('Da risolvere',msgs.map(conflictAlert).join('')||no('Nessuna segnalazione sulle voci inserite.'),edit()?button('Aggiungi ospite','edit','guests:','primary'):'')}
 if(tab==='Quadro operativo'&&role==='admin')body+=block('Situazione del budget',budgetChart(financials(d)));
 if(tab==='Accrediti'){
  const states=['Da richiedere','Richiesto','Confermato','Consegnato'];
@@ -736,18 +772,16 @@ function guestReport(g){
  function milestone(when,title,detail){add(dayOf(when).agenda,when?.slice(11)?when:null,clock(when)+' · '+title,detail)}
  for(const day of g.presence||[])dayOf(day);
  for(const a of d.activities.filter(x=>x.guests.includes(g.id))){
-  const stamp=a.start||a.call||a.end,day=stamp?.slice(0,10),place=d.stages.find(s=>s.id===a.stage)?.name||'Luogo da confermare';
-  if(a.call)milestone(a.call,'Arrivo · '+a.name,place);
-  milestone(a.start||(!a.call&&!a.end?'':(day||'')+'T'),a.name,place);
-  add(dayOf(stamp).activities,stamp,a.name,[a.guestRoles?.[g.id]?'Il tuo ruolo · '+a.guestRoles[g.id]:'','Luogo · '+place,'Arrivo al palco o al punto di ritrovo · '+full(a.call,day),'Inizio attività · '+full(a.start,day),'Fine attività · '+full(a.end,day),a.detail].filter(Boolean).join('\n'));
+  const stamp=a.call||a.start||a.end,day=stamp?.slice(0,10),place=d.stages.find(s=>s.id===a.stage)?.name||'Luogo da confermare';
+  const lines=['Arrivo richiesto · '+full(a.call,day)+' · '+place,'Attività · '+full(a.start,day)+' – '+full(a.end,day),a.guestRoles?.[g.id]&&'Il tuo ruolo · '+a.guestRoles[g.id],a.bring&&'Da portare · '+a.bring,a.handoff&&'Consegnare a · '+a.handoff,a.detail];
+  add(dayOf(stamp).agenda,stamp,a.name,lines.filter(Boolean).join('\n'));
  }
  for(const t of d.trips.filter(x=>x.guests.includes(g.id))){
   const hotel=t.kind==='Hotel',meal=t.kind==='Pasto',label=hotel?'Check-in':meal?'Pasto':'Partenza';
   const stamp=t.start||t.end,day=stamp?.slice(0,10);
-  milestone(t.start||(day?day+'T':''),label+' · '+t.name,hotel?(t.to||t.from||''):t.from||'');
   const details=[label+' · '+full(t.start,day), (hotel?'Check-out':meal?'Fine':'Arrivo')+' · '+full(t.end,day),hotel?(t.to||t.from):[t.from,t.to].filter(Boolean).join(' → '),t.room,t.board,t.carrier,t.serviceNo,t.hotelPhone&&'Reception · '+t.hotelPhone,t.booking&&'Prenotazione · '+t.booking,t.detail].filter(Boolean).join('\n');
-  add(dayOf(stamp).logistics,stamp,t.name,details);
-  if(t.end&&t.end.slice(0,10)!==t.start?.slice(0,10)&&t.start){milestone(t.end,(hotel?'Check-out':'Fine servizio')+' · '+t.name,t.to||'');add(dayOf(t.end).logistics,t.end,t.name,(hotel?'Check-out':'Fine servizio')+' · '+clock(t.end)+(t.to?'\n'+t.to:''))}
+  add(dayOf(stamp).agenda,stamp,t.name,details);
+  if(t.end&&t.end.slice(0,10)!==t.start?.slice(0,10)&&t.start){add(dayOf(t.end).agenda,t.end,t.name,(hotel?'Check-out':'Fine servizio')+' · '+clock(t.end)+(t.to?'\n'+t.to:''))}
  }
  const parent=g.plusOf&&d.guests.find(x=>x.id===g.plusOf);
  const shared=parent?dailyPlans(parent).map(p=>({...p,items:p.items.filter(n=>n.people?.includes(g.id))})).filter(p=>p.items.length):[];
@@ -755,18 +789,28 @@ function guestReport(g){
   if(n.people&&!n.people.includes(g.id))continue;
   if(n.tripId&&d.trips.some(t=>t.id===n.tripId&&t.guests.includes(g.id)))continue;
   const stamp=p.day+'T'+(n.time||'');const detail=[n.rooms,n.vehicle,n.route,[n.from,n.to].filter(Boolean).join(' → '),n.time?'Orario · '+n.time:'Orario da confermare'].filter(Boolean).join('\n');
-  add(day.logistics,n.time?stamp:null,n.kind,detail);add(day.agenda,n.time?stamp:null,clock(stamp)+' · '+n.kind,[n.from,n.to].filter(Boolean).join(' → '));
+  add(day.agenda,n.time?stamp:null,n.kind,detail);
  }}
  const sections=[];
  for(const [key,day] of [...days].sort(([a],[b])=>(a||'9999').localeCompare(b||'9999'))){
   const title=key?new Intl.DateTimeFormat('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(key+'T12:00:00Z')):'Data da confermare';
-  const rows=[];for(const [field,label,empty] of [['agenda','Programma della giornata','Nessun impegno programmato.'],['activities','Attività e convocazioni','Nessuna attività assegnata.'],['logistics','Logistica e pasti','Nessuna indicazione logistica inserita.']]){
-    rows.push({title:label,detail:'',heading:true},...(day[field].length?day[field].sort((a,b)=>a.when.localeCompare(b.when)):[{title:'',detail:empty}]));
-  }
+  const rows=day.agenda.length?day.agenda.sort((a,b)=>a.when.localeCompare(b.when)):[{title:'Programma',detail:'Nessun impegno programmato.'}];
   sections.push({title,rows});
  }
  const info=[{title:'Referente C3',detail:g.owner||'Da assegnare'},...(totalRefund(g)?[{title:'Rimborso a fine evento',detail:money(totalRefund(g))}]:[]),...(g.terms?[{title:'Condizioni di rimborso',detail:g.terms}]:[]),...(g.files||[]).map(x=>({title:'Allegato',detail:x.name}))];
+ if(!sections.length)sections.push({title:'Programma personale',rows:[{title:'Agenda',detail:'Nessun impegno programmato.'}]});
  return [...sections,{title:'Informazioni utili',rows:info}];
+}
+function fairOverview(){
+ const items=[...(d.fairProgram||d.activities)].sort((a,b)=>(a.start||'9999').localeCompare(b.start||'9999'));
+ const rows=[];let previous;
+ for(const a of items){
+ const day=(a.start||a.end||'').slice(0,10);
+ if(day!==previous){rows.push({heading:true,title:day?date(day).trim():'Data da confermare',detail:''});previous=day}
+ const start=a.start?.slice(11,16)||'Da confermare',end=a.end?(a.end.slice(0,10)===day?a.end.slice(11,16):date(a.end)):'Da confermare';
+ rows.push({title:start+' – '+end,detail:a.name});
+ }
+ return {title:'Programma generale della fiera',rows};
 }
 function reportRow(x){return x.heading?'<h3 style="border-bottom:2px solid #9ab5d7;padding-bottom:.4rem">'+H(x.title)+'</h3>':'<div class="row"><div><strong>'+H(x.title)+'</strong><p style="white-space:pre-line">'+H(x.detail)+'</p></div></div>'}
 function docs(type,g){const mk=(title,rows)=>({title,rows}),r=(title,detail)=>({title,detail}),gs=active(),a=d.activities,t=d.trips;
@@ -775,6 +819,15 @@ if(type==='kit')return guestReport(g);
 return [...programSections(),mk('Aree tematiche',d.areas.map(x=>r(x.name,gs.filter(g=>g.area===x.id).map(g=>g.name).join(', ')))),mk('Accrediti',gs.map(g=>r(g.name,[g.plusOf?'+1 di '+(gs.find(x=>x.id===g.plusOf)?.name||'ospite'):'Ospite',g.passState||'Da verificare',...(g.presence||[]).map(date)].join(' · ')))),mk('Ospiti',gs.map(g=>r(g.name,[areaName(g.area),...a.filter(x=>x.guests.includes(g.id)).map(x=>x.name)].join(' · ')))),mk('Preventivo economico',[...gs.filter(g=>!g.plusOf&&['Confermato','In trattativa'].includes(g.status)).map(g=>r(g.name+' · '+areaName(g.area)+' · '+g.status,money(g.status==='Confermato'?g.fee:pendingFee(g)))),r('Totale cachet',money(gs.reduce((n,g)=>n+(g.status==='Confermato'&&!g.plusOf?Number(g.fee)||0:pendingFee(g)),0))),...t.filter(x=>x.cost).map(x=>r(x.kind+' · '+x.name,money(x.cost))),r('Totale logistica',money(sum(t,'cost'))),...areaExtras(d).map(c=>r(c.areaName+' · '+c.name,c.kind+' · '+money(c.amount))),r('Totale proposta',money(gs.reduce((n,g)=>n+(g.status==='Confermato'&&!g.plusOf?Number(g.fee)||0:pendingFee(g)),0)+sum(t,'cost')+extraTotal(d)))]),mk('Condizioni',[r('Logistica','Prenotazioni a cura di C3 Agency. Costi a carico della fiera.'),r('Rimborsi spese','Oggetto di preventivo separato.')])]}
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name.replace(/[\\/:*?"<>|]/g,'-');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 async function action(act,key){
+ if(act==='fix-overlap'){
+ const [id,type,otherId,start]=key.split('|'),item=d.activities.find(a=>a.id===id),other=d[type]?.find(a=>a.id===otherId);
+ const option=item&&other&&shiftOption(item,other);
+ if(!option||option.start!==start)throw Error('Gli orari sono cambiati. Riapri il quadro operativo.');
+ const next=structuredClone(d);next.activities[next.activities.findIndex(a=>a.id===id)]=option;
+ // A simultaneous change to another booking requires rechecking availability.
+ const r=await api(apiPath(),'PUT',{data:next,version});d=next;version=r.version;return render();
+ }
+
 if(act==='admin-list'){
  const admins=await api('/api/administrators');rememberPage({admins:true});
  root.innerHTML='<div class="hero"><h1>Amministratori</h1></div>'+block('Accesso a tutte le fiere',admins.map(a=>row(a.email,a.active?'Attivo':'Da attivare',(!a.started&&!a.active?button('Mostra link di attivazione','invite-link',a.email):'')+(a.email===account.email?'':button('Revoca ruolo','admin-remove',a.email)))).join(''),button('Nomina amministratore','admin-add','','primary'))+button('Le mie fiere','admin-back');return;
@@ -831,7 +884,7 @@ if(act==='edit-member'){const member=members.find(m=>m.email===key);if(member&&!
 if(act==='invite')return inviteMember();
 if(act==='revoke'&&confirm('Revocare questo accesso?')){await api(apiPath()+'/members','DELETE',{email:key});return action('tab','Accessi')}
 if(['quote','refund','kit'].includes(act)){const g=d.guests.find(x=>x.id===key),title=act==='kit'?g.name:d.name,subtitle=act==='kit'?'Itinerario personale · '+d.name:act==='refund'?'Preventivo rimborsi spese':'Ospiti, attività e preventivo';
-const blob=await makePdf(title,subtitle,docs(act,g));if(act==='kit'&&g.files?.length){let files=[{name:'Itinerario.pdf',blob}];for(const [i,x] of g.files.entries()){const res=await portalFetch(apiPath()+'/files/'+x.id);if(!res.ok)throw Error('Allegato non disponibile: '+x.name);files.push({name:(i+1)+'-'+x.name.replace(/[\\/]/g,'-'),blob:await res.blob()})}return download(await zip(files),title+' - kit.zip')}return download(blob,title+' - '+subtitle+'.pdf')}}
+const blob=await makePdf(title,subtitle,act==='kit'?[...guestReport(g),fairOverview()]:docs(act,g),act==='kit');if(act==='kit'&&g.files?.length){let files=[{name:'Itinerario.pdf',blob}];for(const [i,x] of g.files.entries()){const res=await portalFetch(apiPath()+'/files/'+x.id);if(!res.ok)throw Error('Allegato non disponibile: '+x.name);files.push({name:(i+1)+'-'+x.name.replace(/[\\/]/g,'-'),blob:await res.blob()})}return download(await zip(files),title+' - kit.zip')}return download(blob,title+' - '+subtitle+'.pdf')}}
 root.addEventListener('change',e=>{if(e.target.id==='guest-area-filter'){sessionStorage.setItem('c3.area.'+account.email+'.'+fair,e.target.value);render();document.getElementById('guest-area-filter')?.focus()}});
 root.onclick=async e=>{const b=e.target.closest('[data-act]');if(!b)return;b.disabled=true;try{await action(b.dataset.act,b.dataset.key)}catch(err){alert(err.message)}finally{b.disabled=false}};
 $('#switcher').onclick=()=>fairs().catch(e=>alert(e.message));startAccess().catch(e=>root.textContent=e.message);
